@@ -77,7 +77,7 @@ The fix lives in the generic ISO 15693 listener, so it should also help other re
 `app/opentonies_v2/` is the OpenTonies Flipper app by ElektroGandhi, renamed to **OpenTonies V.2** (MIT, original copyright kept, see `app/opentonies_v2/LICENSE`). It appears on the Flipper under *Apps → NFC → OpenTonies V.2* and installs next to the original app.
 
 - It uses the same data folder `/ext/apps_data/toniekids/` as the original, so your favorites, settings and images keep working.
-- Put your own Tonie files (dumped from **your own** figures) where the original OpenTonies README describes.
+- Put your Tonie files in `/ext/nfc/Toniebox Figuren/<Series>/<Episode>.nfc`. This is the same folder layout as the community collection [nortakales/flipper-zero-tonies](https://github.com/nortakales/flipper-zero-tonies) (German set: [German/README.md](https://github.com/nortakales/flipper-zero-tonies/blob/master/German/README.md)), so names and pictures line up. Use only files of figures **you own**.
 - `app/prebuilt/opentonies_v2.fap` is built for Momentum (API 87.1, base `664695c6`). Copy it to `/ext/apps/NFC/`. For other firmware versions, build it yourself: copy `app/opentonies_v2/` to `applications_user/` and run `./fbt fap_opentonies_v2`.
 
 The app alone does **not** fix the playback stops; that needs the firmware patch above.
@@ -130,7 +130,7 @@ The patches are derived from Momentum firmware and are licensed under **GPL-3.0*
 
 **Lösung:** Der Patch in `patches/` sorgt dafür, dass der Tonie selbst wieder aufwacht, wenn die Box nach den Passwort-Befehlen erneut nach ihm fragt. Im normalen Ablauf ändert sich nichts.
 
-**App:** In `app/` liegt die App **OpenTonies V.2**, eine umbenannte Version der OpenTonies-App von ElektroGandhi (MIT). Auf dem Flipper findest du sie unter *Apps → NFC → OpenTonies V.2*. Sie nutzt denselben Datenordner wie das Original, deine Favoriten und Bilder bleiben also erhalten. Die fertige Datei `app/prebuilt/opentonies_v2.fap` kommt nach `/ext/apps/NFC/`. Die Firmware-Korrektur braucht es trotzdem.
+**App:** In `app/` liegt die App **OpenTonies V.2**, eine umbenannte Version der OpenTonies-App von ElektroGandhi (MIT). Auf dem Flipper findest du sie unter *Apps → NFC → OpenTonies V.2*. Sie nutzt denselben Datenordner wie das Original, deine Favoriten und Bilder bleiben also erhalten. Die Tonie-Dateien gehören nach `/ext/nfc/Toniebox Figuren/<Serie>/<Folge>.nfc`. Das ist dieselbe Ordnerstruktur wie in der Community-Sammlung [nortakales/flipper-zero-tonies](https://github.com/nortakales/flipper-zero-tonies) (deutsche Liste: [German/README.md](https://github.com/nortakales/flipper-zero-tonies/blob/master/German/README.md)). Nur Dateien von Figuren nutzen, die dir gehören. Die fertige Datei `app/prebuilt/opentonies_v2.fap` kommt nach `/ext/apps/NFC/`. Die Firmware-Korrektur braucht es trotzdem.
 
 **Anleitung:** siehe „How to use“ oben. Patch auf die Momentum-Quellen anwenden, mit `fbt` bauen und das Update-Paket auf den Flipper spielen.
 
