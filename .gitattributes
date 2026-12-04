@@ -1,0 +1,3 @@
+firmware/** -text
+*.fap binary
+*.fxbm binary
