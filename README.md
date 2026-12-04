@@ -59,7 +59,19 @@ The patch is against `lib/nfc/protocols/iso15693_3/` and has about 15 lines.
 
 This README will be updated with longer test runs.
 
-## How to use
+## Quick install (ready-made firmware, no building)
+
+`firmware/f7-update-opentonies-v2/` is the finished update package that runs on our Flipper: Momentum `664695c6` + the fix + the diagnostic tracer (`patches/diagnostics/`). The tracer only writes a small log to `/ext/nfc_trace/` when an emulation ends; it does not change behaviour.
+
+1. Copy the folder `firmware/f7-update-opentonies-v2/` to `/ext/update/` on the SD card (qFlipper file manager or card reader).
+2. On the Flipper, go to the home screen (close all apps). Then open *Archive/Browser → update → f7-update-opentonies-v2 → update.fuf → Run in App*, or in the CLI: `update install /ext/update/f7-update-opentonies-v2/update.fuf`.
+3. Copy `app/prebuilt/opentonies_v2.fap` to `/ext/apps/NFC/`.
+
+`firmware.dfu` MD5: `600fe9655feeb9216b9059028393270f`. To go back, install any official Momentum update package the same way.
+
+> Deutsch: Ordner `firmware/f7-update-opentonies-v2/` nach `/ext/update/` kopieren, auf dem Flipper alle Apps schließen und `update.fuf` starten. Danach `app/prebuilt/opentonies_v2.fap` nach `/ext/apps/NFC/`. Fertig, ohne selbst zu bauen.
+
+## How to use (build it yourself)
 
 1. Get the Momentum firmware source. The fix was developed on Momentum `mntm-dev` with the NFC-V timing PR (commit `664695c6`, "Fix NFC-V timing setting and inventory state" by OndrejMiko). That base already fixes an earlier NFC-V timing/inventory problem.
 2. Apply the patch and build the update package:
