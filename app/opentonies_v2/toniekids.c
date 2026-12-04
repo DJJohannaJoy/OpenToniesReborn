@@ -113,6 +113,7 @@ typedef struct {
     size_t series_idx;
     StrList episodes;
     size_t episode_idx;
+    bool preview; // V.2: Bild-Fenster der gewaehlten Folge (Listenansicht -> OK)
     char sub[128]; // V.2: geoeffneter Unterordner der Serie ("" = Serienebene)
     StrList favorites;
 
@@ -1369,7 +1370,7 @@ static void draw_callback(Canvas* canvas, void* ctx) {
                 strip_series_prefix(leaf ? leaf + 1 : base, app->series.items[app->series_idx]);
             char nm[80];
             disp_name(app, ep, nm, sizeof(nm));
-            if(app->opt_list) {
+            if(app->opt_list && !app->preview) {
                 draw_list(canvas, app, true);
             } else if(app->opt_hide_images) {
                 canvas_set_font(canvas, FontPrimary);
@@ -1433,6 +1434,7 @@ static void handle_key(App* app, InputKey key) {
         case InputKeyOk: {
             if(!app->series.count) break; // leere Sammlung: kein items[0]-Deref
             app->sub[0] = 0;
+            app->preview = false;
             read_level(app, &app->episodes);
             app->episode_idx = 0;
             app->screen = ScreenEpisode;
@@ -1465,15 +1467,21 @@ static void handle_key(App* app, InputKey key) {
                 if(l >= sizeof(app->sub)) l = sizeof(app->sub) - 1;
                 memcpy(app->sub, it, l);
                 app->sub[l] = 0;
+                app->preview = false;
                 read_level(app, &app->episodes);
                 app->episode_idx = 0;
+                reload_icon(app);
+            } else if(n && app->opt_list && !app->preview) {
+                app->preview = true; // erst Bild zeigen, zweites OK spielt ab
                 reload_icon(app);
             } else if(emulate_start(app)) {
                 app->screen = ScreenPlay;
             }
             break;
         case InputKeyBack:
-            if(app->sub[0]) {
+            if(app->preview) {
+                app->preview = false;
+            } else if(app->sub[0]) {
                 char was[sizeof(app->sub) + 1];
                 snprintf(was, sizeof(was), "%s/", app->sub);
                 app->sub[0] = 0;
