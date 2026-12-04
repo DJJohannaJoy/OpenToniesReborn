@@ -115,6 +115,7 @@ typedef struct {
     size_t series_idx;
     StrList episodes;
     size_t episode_idx;
+    bool from_search; // V.2: Folge kam aus der Suche -> Zurueck fuehrt zur Trefferliste
     bool preview; // V.2: Bild-Fenster der gewaehlten Folge (Listenansicht -> OK)
     char sub[128];
     StrList results;     // V.2: Suchtreffer "Serie/(Ordner/)Folge.nfc"
@@ -1564,6 +1565,7 @@ static void open_result(App* app, const char* rel) {
         }
         app->screen = ScreenEpisode;
         app->preview = true;
+        app->from_search = true;
         reload_icon(app);
         return;
     }
@@ -1605,7 +1607,7 @@ static void draw_results(Canvas* c, App* app) {
         canvas_set_color(c, ColorBlack);
     }
     canvas_draw_line(c, 0, 114, 63, 114);
-    canvas_draw_str(c, 1, 125, "OK=BILD");
+    canvas_draw_str(c, 1, 125, "OK=WAEHLEN");
 }
 static void handle_key(App* app, InputKey key) {
     // Alle Pfeilrichtungen navigieren (orientierungs-robust); Halten = schnell.
@@ -1640,6 +1642,7 @@ static void handle_key(App* app, InputKey key) {
             if(!app->series.count) break; // leere Sammlung: kein items[0]-Deref
             app->sub[0] = 0;
             app->preview = false;
+            app->from_search = false;
             read_level(app, &app->episodes);
             app->episode_idx = 0;
             app->screen = ScreenEpisode;
@@ -1673,6 +1676,7 @@ static void handle_key(App* app, InputKey key) {
                 memcpy(app->sub, it, l);
                 app->sub[l] = 0;
                 app->preview = false;
+                app->from_search = false;
                 read_level(app, &app->episodes);
                 app->episode_idx = 0;
                 reload_icon(app);
@@ -1684,7 +1688,12 @@ static void handle_key(App* app, InputKey key) {
             }
             break;
         case InputKeyBack:
-            if(app->preview) {
+            if(app->from_search) {
+                // zurueck zur Trefferliste, Auswahl bleibt stehen
+                app->preview = false;
+                app->from_search = false;
+                app->screen = ScreenSearch;
+            } else if(app->preview) {
                 app->preview = false;
             } else if(app->sub[0]) {
                 char was[sizeof(app->sub) + 1];
