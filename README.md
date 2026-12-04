@@ -116,6 +116,8 @@ Unmatched episodes get the series picture or the series initials.
 
 ## What we tried before (so you don't have to)
 
+**📖 The full story:** [docs/HOW-WE-FOUND-IT.md](docs/HOW-WE-FOUND-IT.md) covers every test and how `log debug` / `log error` / `input dump` / `log none` / Ctrl+C led us to a timing problem, plus the measurement firmware that dumps a µs trace to the SD card and what the traces showed. Short version:
+
 - Patched NFC firmware (signal reader and timing tweaks): no improvement, and one full freeze.
 - Setting the log level to debug from inside the app (OpenTonies diagnostic builds 1.1–1.4): still breaks, sometimes sooner.
 - Power bank or battery instead of a PC: breaks. USB power alone is not the factor.
@@ -145,6 +147,8 @@ The patches are derived from Momentum firmware and are licensed under **GPL-3.0*
 **Problem:** Ein mit dem Flipper Zero emulierter Tonie (OpenTonies, Momentum) startet auf der Toniebox 2. Nach Sekunden bis Minuten **stoppt der Ton**, der Flipper zeigt aber weiter „Spielt“. Stabil lief es nur am PC mit laufendem CLI-Befehl wie `log debug`.
 
 **Ursache:** Während der Wiedergabe prüft die Box etwa alle 67 ms, ob der Tonie noch da ist. Sie schickt dabei zuerst „sei still“ (STAY QUIET), dann Passwort-Befehle und zuletzt „wach wieder auf“ (RESET TO READY). Direkt nach jeder eigenen Antwort fängt der Flipper kurz Störsignale auf. Fällt das genau auf das „wach wieder auf“, geht es verloren. Der emulierte Tonie bleibt dann für immer still, und die Box stoppt den Ton.
+
+**Wie wir es gefunden haben:** Am PC lief es stabil, solange in der Flipper-Lab-Konsole `log debug`, `log error` oder `input dump` lief. Nach Strg+C hing es nach Sekunden. Damit war klar: Es ist ein Timing-Problem. Eine Mess-Firmware hat jedes NFC-Paket mit µs-Zeitstempel aufgezeichnet und beim Stopp auf die SD-Karte geschrieben. Darin war das verlorene „wach wieder auf“ zu sehen. Die ganze Geschichte mit allen Tests: [docs/HOW-WE-FOUND-IT.md](docs/HOW-WE-FOUND-IT.md).
 
 **Lösung:** Der Patch in `patches/` sorgt dafür, dass der Tonie selbst wieder aufwacht, wenn die Box nach den Passwort-Befehlen erneut nach ihm fragt. Im normalen Ablauf ändert sich nichts.
 
