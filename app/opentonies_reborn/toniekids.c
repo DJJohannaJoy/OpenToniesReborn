@@ -270,7 +270,7 @@ static void log_start(App* app) {
     if(storage_file_open(f, LOG_FILE, FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
         char l[176];
         int m = snprintf(
-            l, sizeof(l), "== OpenTonies V.2 Log ==\n[%lu] timer=%s aktion=%s laufschrift=%s led=%d\n",
+            l, sizeof(l), "== OpenToniesReborn Log ==\n[%lu] timer=%s aktion=%s laufschrift=%s led=%d\n",
             (unsigned long)furi_get_tick(), TIMER_NAME[app->opt_timer_idx],
             app->opt_timer_action ? "replay" : "aus", SCROLL_NAME[app->opt_scroll],
             app->opt_led_on ? 1 : 0);

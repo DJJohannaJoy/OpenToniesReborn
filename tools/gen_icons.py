@@ -1,4 +1,4 @@
-# Bilder fuer OpenTonies V.2: 64x80, Kontur + Atkinson (Verfahren aus OpenTonies tools/gen4.py, MIT)
+# Bilder fuer OpenToniesReborn: 64x80, Kontur + Atkinson (Verfahren aus OpenTonies tools/gen4.py, MIT)
 import os, sys, json, io, hashlib, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageOps, ImageChops, ImageDraw, ImageFont, ImageFilter
