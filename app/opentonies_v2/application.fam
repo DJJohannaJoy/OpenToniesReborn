@@ -1,0 +1,13 @@
+App(
+    appid="opentonies_v2",
+    name="OpenTonies V.2",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="toniekids_app",
+    stack_size=8 * 1024,
+    fap_category="NFC",
+    fap_icon="toniekids.png",
+    fap_description="OpenTonies V.2: Tonie-Auswahl mit Bildern, emuliert die Figur fuer die Toniebox. Basiert auf OpenTonies von ElektroGandhi (MIT).",
+    fap_author="Johanna Joy & Ada, based on ElektroGandhi",
+    fap_weburl="https://github.com/DJJohannaJoy/OpenTonies-V.2",
+    fap_version="2.0",
+)

@@ -72,6 +72,16 @@ This README will be updated with longer test runs.
 
 The fix lives in the generic ISO 15693 listener, so it should also help other readers that use STAY QUIET / RESET TO READY polling.
 
+## The app: OpenTonies V.2
+
+`app/opentonies_v2/` is the OpenTonies Flipper app by ElektroGandhi, renamed to **OpenTonies V.2** (MIT, original copyright kept, see `app/opentonies_v2/LICENSE`). It appears on the Flipper under *Apps → NFC → OpenTonies V.2* and installs next to the original app.
+
+- It uses the same data folder `/ext/apps_data/toniekids/` as the original, so your favorites, settings and images keep working.
+- Put your own Tonie files (dumped from **your own** figures) where the original OpenTonies README describes.
+- `app/prebuilt/opentonies_v2.fap` is built for Momentum (API 87.1, base `664695c6`). Copy it to `/ext/apps/NFC/`. For other firmware versions, build it yourself: copy `app/opentonies_v2/` to `applications_user/` and run `./fbt fap_opentonies_v2`.
+
+The app alone does **not** fix the playback stops; that needs the firmware patch above.
+
 ## Diagnostics (for your own debugging)
 
 `patches/diagnostics/ottrace-nfc-v-tracer.patch` is a measurement build. It records every RX, TX, callback duration, parse failure and the RX→TX latency histogram into RAM. When emulation stops, it writes them to `/ext/nfc_trace/trace-<tick>.txt`. It contains the fix plus `INV_IGNORED` and `QUIET_RECOV` events, so you can see how often the recovery kicks in.
@@ -92,7 +102,7 @@ The fix lives in the generic ISO 15693 listener, so it should also help other re
 - Prior work on SLIX-L/Tonies on the Flipper: [nortakales/flipper-zero-tonies](https://github.com/nortakales/flipper-zero-tonies), research: [toniebox-reverse-engineering](https://github.com/toniebox-reverse-engineering).
 - Found and fixed by **Johanna Joy** together with **Ada** (Claude, Anthropic): Johanna ran every test on the real box and spotted the details, Ada read the firmware and built the tracer and the fix. Openly vibe-coded.
 
-The patches are derived from Momentum firmware and are licensed under **GPL-3.0** (see `LICENSE`).
+The patches are derived from Momentum firmware and are licensed under **GPL-3.0** (see `LICENSE`). The app in `app/` stays under its original **MIT** license (see `app/opentonies_v2/LICENSE`).
 
 ## Legal
 
@@ -109,6 +119,8 @@ The patches are derived from Momentum firmware and are licensed under **GPL-3.0*
 **Ursache:** Während der Wiedergabe prüft die Box etwa alle 67 ms, ob der Tonie noch da ist. Sie schickt dabei zuerst „sei still“ (STAY QUIET), dann Passwort-Befehle und zuletzt „wach wieder auf“ (RESET TO READY). Direkt nach jeder eigenen Antwort fängt der Flipper kurz Störsignale auf. Fällt das genau auf das „wach wieder auf“, geht es verloren. Der emulierte Tonie bleibt dann für immer still, und die Box stoppt den Ton.
 
 **Lösung:** Der Patch in `patches/` sorgt dafür, dass der Tonie selbst wieder aufwacht, wenn die Box nach den Passwort-Befehlen erneut nach ihm fragt. Im normalen Ablauf ändert sich nichts.
+
+**App:** In `app/` liegt die App **OpenTonies V.2**, eine umbenannte Version der OpenTonies-App von ElektroGandhi (MIT). Auf dem Flipper findest du sie unter *Apps → NFC → OpenTonies V.2*. Sie nutzt denselben Datenordner wie das Original, deine Favoriten und Bilder bleiben also erhalten. Die fertige Datei `app/prebuilt/opentonies_v2.fap` kommt nach `/ext/apps/NFC/`. Die Firmware-Korrektur braucht es trotzdem.
 
 **Anleitung:** siehe „How to use“ oben. Patch auf die Momentum-Quellen anwenden, mit `fbt` bauen und das Update-Paket auf den Flipper spielen.
 
