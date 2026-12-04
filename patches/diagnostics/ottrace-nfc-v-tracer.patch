@@ -1,0 +1,448 @@
+diff --git a/lib/nfc/nfc.c b/lib/nfc/nfc.c
+index e843ef70c..b1d52b296 100644
+--- a/lib/nfc/nfc.c
++++ b/lib/nfc/nfc.c
+@@ -9,6 +9,201 @@
+ 
+ #define NFC_MAX_BUFFER_SIZE (256)
+ 
++// ============================================================================
++// OTTRACE: Messversion fuer Toniebox-2-Analyse (Basis 664695c6).
++// Zeichnet im Listener-Betrieb Empfang/Antwort mit Mikrosekunden-Zeitstempeln
++// im RAM auf und schreibt beim Stopp /ext/nfc_trace/trace-<tick>.txt.
++// Alle Aufrufe laufen im NFC-Worker-Thread, daher ohne Sperre.
++// ============================================================================
++#include <storage/storage.h>
++#include <stm32wbxx.h>
++
++#define OTTRACE_FIRST_N (200)
++#define OTTRACE_RING_N  (800)
++#define OTTRACE_DIR     "/ext/nfc_trace"
++
++typedef enum {
++    OtTraceStart = 1,
++    OtTraceFieldOn,
++    OtTraceFieldOff,
++    OtTraceActive,
++    OtTraceRx,
++    OtTraceCbDone,
++    OtTraceTx,
++    OtTraceTxErr,
++    OtTraceParseFail,
++    OtTraceSof,
++    OtTraceStop,
++    OtTraceInvIgnored, // b0: 1=Quiet, 2=Erweiterung (z.B. Privacy)
++    OtTraceQuietRecover,
++} OtTraceType;
++
++static const char* const ottrace_names[] = {
++    "?", "START", "FIELD_ON", "FIELD_OFF", "ACTIVE", "RX", "CB_DONE", "TX", "TX_ERR",
++    "PARSE_FAIL", "SOF", "STOP", "INV_IGNORED", "QUIET_RECOV"};
++
++typedef struct {
++    uint32_t t_us; // Zeit seit Listener-Start
++    uint32_t dur_us; // typabhaengig: RX=Wartezeit, CB_DONE=Callback-Dauer, TX=Latenz RX->TX-Start
++    uint8_t type;
++    uint8_t len; // Bytes empfangen/gesendet
++    uint8_t b0; // erstes Byte (Flags)
++    uint8_t b1; // zweites Byte (Kommando) bzw. Ergebnis
++} OtTraceEntry;
++
++typedef struct {
++    OtTraceEntry* first;
++    OtTraceEntry* ring;
++    uint32_t first_n;
++    uint32_t ring_pos;
++    uint32_t total;
++    uint32_t start_cyc;
++    uint64_t acc_cyc;
++    uint32_t last_cyc;
++    uint32_t start_tick;
++    uint32_t t_rx_us;
++    uint32_t cnt_rx, cnt_tx, cnt_txerr, cnt_parsefail, cnt_fieldon, cnt_fieldoff, cnt_sof;
++    uint32_t cnt_inv_ignored, cnt_quiet_recover;
++    uint32_t lat_max_us;
++    uint32_t lat_hist[7]; // <250, <300, <350, <400, <500, <1000, >=1000 us
++} OtTrace;
++
++static OtTrace ottrace = {0};
++
++static uint32_t ottrace_now_us(void) {
++    uint32_t cyc = DWT->CYCCNT;
++    ottrace.acc_cyc += (uint32_t)(cyc - ottrace.last_cyc);
++    ottrace.last_cyc = cyc;
++    return (uint32_t)(ottrace.acc_cyc / 64U); // 64 MHz Kerntakt
++}
++
++static void ottrace_add(OtTraceType type, uint32_t dur_us, uint8_t len, uint8_t b0, uint8_t b1) {
++    if(!ottrace.first || !ottrace.ring) return;
++    OtTraceEntry e = {
++        .t_us = ottrace_now_us(), .dur_us = dur_us, .type = type, .len = len, .b0 = b0, .b1 = b1};
++    if(ottrace.first_n < OTTRACE_FIRST_N) {
++        ottrace.first[ottrace.first_n++] = e;
++    } else {
++        ottrace.ring[ottrace.ring_pos % OTTRACE_RING_N] = e;
++        ottrace.ring_pos++;
++    }
++    ottrace.total++;
++}
++
++static void ottrace_begin(uint32_t fdt_listen_fc) {
++    memset(&ottrace, 0, sizeof(ottrace));
++    ottrace.first = malloc(sizeof(OtTraceEntry) * OTTRACE_FIRST_N);
++    ottrace.ring = malloc(sizeof(OtTraceEntry) * OTTRACE_RING_N);
++    ottrace.start_cyc = DWT->CYCCNT;
++    ottrace.last_cyc = ottrace.start_cyc;
++    ottrace.start_tick = furi_get_tick();
++    ottrace_add(OtTraceStart, fdt_listen_fc, 0, 0, 0);
++}
++
++// Wird aus furi_hal_nfc_iso15693.c (gleicher Thread) aufgerufen.
++void ottrace_parse_fail(void) {
++    ottrace.cnt_parsefail++;
++    ottrace_add(OtTraceParseFail, 0, 0, 0, 0);
++}
++
++void ottrace_sof(void) {
++    ottrace.cnt_sof++;
++    uint32_t now = ottrace_now_us();
++    ottrace_add(OtTraceSof, now - ottrace.t_rx_us, 0, 0, 0);
++}
++
++// Aufruf aus dem ISO15693-Listener (gleicher Thread).
++void ottrace_mark(uint8_t type, uint8_t b0) {
++    if(type == OtTraceInvIgnored) ottrace.cnt_inv_ignored++;
++    if(type == OtTraceQuietRecover) ottrace.cnt_quiet_recover++;
++    ottrace_add((OtTraceType)type, 0, 0, b0, 0);
++}
++
++static void ottrace_write_entry(File* file, FuriString* line, const OtTraceEntry* e) {
++    const char* name = e->type < COUNT_OF(ottrace_names) ? ottrace_names[e->type] : "?";
++    furi_string_printf(
++        line,
++        "%lu.%06lu %-10s dur=%lu len=%u b0=%02X b1=%02X\n",
++        (unsigned long)(e->t_us / 1000000U),
++        (unsigned long)(e->t_us % 1000000U),
++        name,
++        (unsigned long)e->dur_us,
++        e->len,
++        e->b0,
++        e->b1);
++    storage_file_write(file, furi_string_get_cstr(line), furi_string_size(line));
++}
++
++static void ottrace_finish(void) {
++    if(!ottrace.first || !ottrace.ring) return;
++    ottrace_add(OtTraceStop, 0, 0, 0, 0);
++
++    Storage* storage = furi_record_open(RECORD_STORAGE);
++    storage_simply_mkdir(storage, OTTRACE_DIR);
++    FuriString* path = furi_string_alloc_printf(
++        "%s/trace-%lu.txt", OTTRACE_DIR, (unsigned long)ottrace.start_tick);
++    FuriString* line = furi_string_alloc();
++    File* file = storage_file_alloc(storage);
++    if(storage_file_open(file, furi_string_get_cstr(path), FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
++        furi_string_printf(
++            line,
++            "# OTTRACE2 664695c6+quietfix start_tick=%lu dauer_s=%lu events=%lu rx=%lu tx=%lu txerr=%lu "
++            "parsefail=%lu sof=%lu field_on=%lu field_off=%lu lat_max_us=%lu inv_ignored=%lu quiet_recover=%lu\n"
++            "# lat_hist <250:%lu <300:%lu <350:%lu <400:%lu <500:%lu <1000:%lu >=1000:%lu\n",
++            (unsigned long)ottrace.start_tick,
++            (unsigned long)(ottrace_now_us() / 1000000U),
++            (unsigned long)ottrace.total,
++            (unsigned long)ottrace.cnt_rx,
++            (unsigned long)ottrace.cnt_tx,
++            (unsigned long)ottrace.cnt_txerr,
++            (unsigned long)ottrace.cnt_parsefail,
++            (unsigned long)ottrace.cnt_sof,
++            (unsigned long)ottrace.cnt_fieldon,
++            (unsigned long)ottrace.cnt_fieldoff,
++            (unsigned long)ottrace.lat_max_us,
++            (unsigned long)ottrace.cnt_inv_ignored,
++            (unsigned long)ottrace.cnt_quiet_recover,
++            (unsigned long)ottrace.lat_hist[0],
++            (unsigned long)ottrace.lat_hist[1],
++            (unsigned long)ottrace.lat_hist[2],
++            (unsigned long)ottrace.lat_hist[3],
++            (unsigned long)ottrace.lat_hist[4],
++            (unsigned long)ottrace.lat_hist[5],
++            (unsigned long)ottrace.lat_hist[6]);
++        storage_file_write(file, furi_string_get_cstr(line), furi_string_size(line));
++
++        furi_string_set(line, "# --- erste Ereignisse ---\n");
++        storage_file_write(file, furi_string_get_cstr(line), furi_string_size(line));
++        for(uint32_t i = 0; i < ottrace.first_n; i++) {
++            ottrace_write_entry(file, line, &ottrace.first[i]);
++        }
++
++        uint32_t count = ottrace.ring_pos < OTTRACE_RING_N ? ottrace.ring_pos : OTTRACE_RING_N;
++        furi_string_printf(
++            line,
++            "# --- letzte %lu Ereignisse (uebersprungen: %lu) ---\n",
++            (unsigned long)count,
++            (unsigned long)(ottrace.ring_pos - count));
++        storage_file_write(file, furi_string_get_cstr(line), furi_string_size(line));
++        uint32_t begin = ottrace.ring_pos - count;
++        for(uint32_t i = 0; i < count; i++) {
++            ottrace_write_entry(file, line, &ottrace.ring[(begin + i) % OTTRACE_RING_N]);
++        }
++        furi_string_set(line, "# end\n");
++        storage_file_write(file, furi_string_get_cstr(line), furi_string_size(line));
++    }
++    storage_file_close(file);
++    storage_file_free(file);
++    furi_string_free(line);
++    furi_string_free(path);
++    furi_record_close(RECORD_STORAGE);
++
++    free(ottrace.first);
++    free(ottrace.ring);
++    ottrace.first = NULL;
++    ottrace.ring = NULL;
++}
++
+ #define NFC_FELICA_LISTENER_RESPONSE_TIME_A_FC (512 * 64)
+ #define NFC_FELICA_LISTENER_RESPONSE_TIME_B_FC (256 * 64)
+ 
+@@ -120,7 +315,10 @@ static int32_t nfc_worker_listener(void* context) {
+     NfcEvent nfc_event = {.data = event_data};
+     NfcCommand command = NfcCommandContinue;
+ 
++    ottrace_begin(instance->fdt_listen_fc);
++
+     while(true) {
++        uint32_t ot_wait_start = ottrace_now_us();
+         FuriHalNfcEvent event = furi_hal_nfc_listener_wait_event(FURI_HAL_NFC_EVENT_WAIT_FOREVER);
+         if(event & FuriHalNfcEventAbortRequest) {
+             nfc_event.type = NfcEventTypeUserAbort;
+@@ -128,15 +326,20 @@ static int32_t nfc_worker_listener(void* context) {
+             break;
+         }
+         if(event & FuriHalNfcEventFieldOn) {
++            ottrace.cnt_fieldon++;
++            ottrace_add(OtTraceFieldOn, 0, 0, 0, 0);
+             nfc_event.type = NfcEventTypeFieldOn;
+             instance->callback(nfc_event, instance->context);
+         }
+         if(event & FuriHalNfcEventFieldOff) {
++            ottrace.cnt_fieldoff++;
++            ottrace_add(OtTraceFieldOff, 0, 0, 0, 0);
+             nfc_event.type = NfcEventTypeFieldOff;
+             instance->callback(nfc_event, instance->context);
+             furi_hal_nfc_listener_idle();
+         }
+         if(event & FuriHalNfcEventListenerActive) {
++            ottrace_add(OtTraceActive, 0, 0, 0, 0);
+             nfc_event.type = NfcEventTypeListenerActivated;
+             instance->callback(nfc_event, instance->context);
+         }
+@@ -146,8 +349,21 @@ static int32_t nfc_worker_listener(void* context) {
+             nfc_event.type = NfcEventTypeRxEnd;
+             furi_hal_nfc_listener_rx(
+                 instance->rx_buffer, sizeof(instance->rx_buffer), &instance->rx_bits);
++            ottrace.t_rx_us = ottrace_now_us();
++            ottrace.cnt_rx++;
++            {
++                size_t ot_len = instance->rx_bits / 8;
++                ottrace_add(
++                    OtTraceRx,
++                    ottrace.t_rx_us - ot_wait_start,
++                    ot_len > 255 ? 255 : (uint8_t)ot_len,
++                    ot_len > 0 ? instance->rx_buffer[0] : 0,
++                    ot_len > 1 ? instance->rx_buffer[1] : 0);
++            }
+             bit_buffer_copy_bits(event_data.buffer, instance->rx_buffer, instance->rx_bits);
+             command = instance->callback(nfc_event, instance->context);
++            ottrace_add(
++                OtTraceCbDone, ottrace_now_us() - ottrace.t_rx_us, 0, 0, (uint8_t)command);
+             if(command == NfcCommandStop) {
+                 break;
+             } else if(command == NfcCommandReset) {
+@@ -163,6 +379,7 @@ static int32_t nfc_worker_listener(void* context) {
+ 
+     bit_buffer_free(event_data.buffer);
+     furi_hal_nfc_low_power_mode_start();
++    ottrace_finish();
+     return 0;
+ }
+ 
+@@ -347,9 +564,33 @@ NfcError nfc_listener_tx(Nfc* instance, const BitBuffer* tx_buffer) {
+     while(furi_hal_nfc_timer_block_tx_is_running()) {
+     }
+ 
++    uint32_t ot_tx_start = ottrace_now_us();
++    uint32_t ot_lat = ot_tx_start - ottrace.t_rx_us;
+     FuriHalNfcError error =
+         furi_hal_nfc_listener_tx(bit_buffer_get_data(tx_buffer), bit_buffer_get_size(tx_buffer));
++    {
++        size_t ot_len = bit_buffer_get_size_bytes(tx_buffer);
++        const uint8_t* ot_data = bit_buffer_get_data(tx_buffer);
++        ottrace.cnt_tx++;
++        if(ot_lat > ottrace.lat_max_us) ottrace.lat_max_us = ot_lat;
++        uint32_t bucket = ot_lat < 250  ? 0 :
++                          ot_lat < 300  ? 1 :
++                          ot_lat < 350  ? 2 :
++                          ot_lat < 400  ? 3 :
++                          ot_lat < 500  ? 4 :
++                          ot_lat < 1000 ? 5 :
++                                          6;
++        ottrace.lat_hist[bucket]++;
++        ottrace_add(
++            OtTraceTx,
++            ot_lat,
++            ot_len > 255 ? 255 : (uint8_t)ot_len,
++            ot_len > 0 ? ot_data[0] : 0,
++            ot_len > 1 ? ot_data[1] : 0);
++    }
+     if(error != FuriHalNfcErrorNone) {
++        ottrace.cnt_txerr++;
++        ottrace_add(OtTraceTxErr, 0, 0, 0, (uint8_t)error);
+         FURI_LOG_D(TAG, "Failed in listener TX");
+         ret = nfc_process_hal_error(error);
+     }
+diff --git a/lib/nfc/protocols/iso15693_3/iso15693_3_listener.c b/lib/nfc/protocols/iso15693_3/iso15693_3_listener.c
+index 2ea8c2008..5e83c5378 100644
+--- a/lib/nfc/protocols/iso15693_3/iso15693_3_listener.c
++++ b/lib/nfc/protocols/iso15693_3/iso15693_3_listener.c
+@@ -15,6 +15,7 @@ Iso15693_3Listener* iso15693_3_listener_alloc(Nfc* nfc, Iso15693_3Data* data) {
+     instance->nfc = nfc;
+     instance->data = data;
+     instance->state = Iso15693_3ListenerStateReady;
++    instance->quiet_custom_seen = false;
+     instance->session_state = (Iso15693_3ListenerSessionState){0};
+ 
+     instance->tx_buffer = bit_buffer_alloc(ISO15693_3_LISTENER_BUFFER_SIZE);
+diff --git a/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c b/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c
+index 15c7ab604..81148730e 100644
+--- a/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c
++++ b/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c
+@@ -2,6 +2,10 @@
+ 
+ #include <nfc/helpers/iso13239_crc.h>
+ 
++extern void ottrace_mark(uint8_t type, uint8_t b0);
++#define OTTRACE_INV_IGNORED   (12U)
++#define OTTRACE_QUIET_RECOVER (13U)
++
+ #define TAG "Iso15693_3Listener"
+ #define BITS_IN_BYTE (8U)
+ 
+@@ -150,7 +154,10 @@ static Iso15693_3Error iso15693_3_listener_inventory_handler(
+         }
+ 
+         error = iso15693_3_listener_extension_handler(instance, ISO15693_3_CMD_INVENTORY);
+-        if(error != Iso15693_3ErrorNone) break;
++        if(error != Iso15693_3ErrorNone) {
++            ottrace_mark(OTTRACE_INV_IGNORED, 2);
++            break;
++        }
+ 
+         bit_buffer_append_byte(instance->tx_buffer, instance->data->system_info.dsfid); // DSFID
+         iso15693_3_append_uid(instance->data, instance->tx_buffer); // UID
+@@ -169,6 +176,7 @@ static Iso15693_3Error iso15693_3_listener_stay_quiet_handler(
+     UNUSED(flags);
+ 
+     instance->state = Iso15693_3ListenerStateQuiet;
++    instance->quiet_custom_seen = false;
+     return Iso15693_3ErrorIgnore;
+ }
+ 
+@@ -464,6 +472,7 @@ static Iso15693_3Error iso15693_3_listener_reset_to_ready_handler(
+     UNUSED(flags);
+ 
+     instance->state = Iso15693_3ListenerStateReady;
++    instance->quiet_custom_seen = false;
+     return Iso15693_3ErrorNone;
+ }
+ 
+@@ -796,6 +805,7 @@ Iso15693_3Error iso15693_3_listener_set_extension_handler_table(
+ Iso15693_3Error iso15693_3_listener_ready(Iso15693_3Listener* instance) {
+     furi_assert(instance);
+     instance->state = Iso15693_3ListenerStateReady;
++    instance->quiet_custom_seen = false;
+     return Iso15693_3ErrorNone;
+ }
+ 
+@@ -873,8 +883,19 @@ Iso15693_3Error
+         } else {
+             // If the card is quiet, ignore inventory commands
+             if(instance->state == Iso15693_3ListenerStateQuiet) {
+-                error = Iso15693_3ErrorIgnore;
+-                break;
++                if(instance->quiet_custom_seen) {
++                    // OTFIX: Die Box hat nach STAY QUIET ihre Custom-Folge geschickt und fragt
++                    // wieder per Inventory. Ihr RESET TO READY ging verloren (Parse-Fehler
++                    // direkt nach unserer Antwort). Ohne Erholung bleibt die Karte fuer immer
++                    // still und die Box stoppt die Wiedergabe.
++                    instance->state = Iso15693_3ListenerStateReady;
++                    instance->quiet_custom_seen = false;
++                    ottrace_mark(OTTRACE_QUIET_RECOVER, 0);
++                } else {
++                    ottrace_mark(OTTRACE_INV_IGNORED, 1);
++                    error = Iso15693_3ErrorIgnore;
++                    break;
++                }
+             }
+ 
+             session_state->selected = false;
+@@ -882,6 +903,7 @@ Iso15693_3Error
+         }
+ 
+         if(request->command >= ISO15693_3_CMD_CUSTOM_START) {
++            if(instance->state == Iso15693_3ListenerStateQuiet) instance->quiet_custom_seen = true;
+             // Custom commands are properly handled in the protocol-specific top-level poller
+             error = iso15693_3_listener_handle_custom_request(
+                 instance, request->data, buf_size - buf_size_min);
+diff --git a/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.h b/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.h
+index 3f4a368aa..c09bd3cc2 100644
+--- a/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.h
++++ b/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.h
+@@ -47,6 +47,9 @@ struct Iso15693_3Listener {
+     Nfc* nfc;
+     Iso15693_3Data* data;
+     Iso15693_3ListenerState state;
++    // OTFIX: Im Quiet-Zustand kam bereits ein Custom-Kommando (Toniebox: GET RANDOM/SET PASSWORD).
++    // Folgt dann ein Inventory, ist das RESET TO READY der Box verloren gegangen.
++    bool quiet_custom_seen;
+     Iso15693_3ListenerSessionState session_state;
+     BitBuffer* tx_buffer;
+ 
+diff --git a/lib/signal_reader/parsers/iso15693/iso15693_parser.c b/lib/signal_reader/parsers/iso15693/iso15693_parser.c
+index e47c734a2..dd6922de6 100644
+--- a/lib/signal_reader/parsers/iso15693/iso15693_parser.c
++++ b/lib/signal_reader/parsers/iso15693/iso15693_parser.c
+@@ -260,8 +260,11 @@ static const Iso15693ParserStateHandler iso15693_parser_state_handlers[Iso15693P
+     [Iso15693ParserMode1OutOf256] = iso15693_parser_parse_1_out_of_256,
+ };
+ 
++extern void ottrace_parse_fail(void); // OTTRACE (lib/nfc/nfc.c)
++
+ bool iso15693_parser_run(Iso15693Parser* instance) {
+     if(instance->state == Iso15693ParserStateFail) {
++        ottrace_parse_fail();
+         iso15693_parser_stop(instance);
+         iso15693_parser_start_signal_reader(instance);
+     } else if((instance->state == Iso15693ParserStateParseSoF) && (instance->eof_received)) {
+@@ -275,6 +278,7 @@ bool iso15693_parser_run(Iso15693Parser* instance) {
+         if(command == Iso15693ParserCommandFail) {
+             iso15693_parser_stop(instance);
+             iso15693_parser_start_signal_reader(instance);
++            ottrace_parse_fail();
+             FURI_LOG_D(TAG, "Frame parse failed");
+         }
+     }
+diff --git a/targets/f7/furi_hal/furi_hal_nfc_iso15693.c b/targets/f7/furi_hal/furi_hal_nfc_iso15693.c
+index f2fb39d02..a9e8c64cd 100644
+--- a/targets/f7/furi_hal/furi_hal_nfc_iso15693.c
++++ b/targets/f7/furi_hal/furi_hal_nfc_iso15693.c
+@@ -409,7 +409,10 @@ static FuriHalNfcError furi_hal_nfc_iso15693_listener_tx(
+     return error;
+ }
+ 
++extern void ottrace_sof(void); // OTTRACE (lib/nfc/nfc.c)
++
+ FuriHalNfcError furi_hal_nfc_iso15693_listener_tx_sof(void) {
++    ottrace_sof();
+     iso15693_signal_tx_sof(
+         furi_hal_nfc_iso15693_listener->signal,
+         furi_hal_nfc_iso15693_listener->response_data_rate);

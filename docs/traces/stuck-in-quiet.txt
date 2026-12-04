@@ -1,0 +1,66 @@
+# OTTRACE 664695c6 start_tick=32805476 dauer_s=223 events=58604 rx=18511 tx=15263 txerr=0 parsefail=6317 sof=0 field_on=0 field_off=0 lat_max_us=357
+# lat_hist <250:15262 <300:0 <350:0 <400:1 <500:0 <1000:0 >=1000:0
+# ... (excerpt: last events, emulated tag stuck in QUIET)
+217.691089 TX         dur=70 len=5 b0=00 b1=7C
+217.691098 CB_DONE    dur=1933 len=0 b0=00 b1=00
+217.693380 RX         dur=2278 len=5 b0=02 b1=B2
+217.695303 TX         dur=70 len=5 b0=00 b1=BE
+217.695312 CB_DONE    dur=1933 len=0 b0=00 b1=00
+217.699095 RX         dur=3781 len=10 b0=02 b1=B3
+217.700411 TX         dur=75 len=3 b0=00 b1=78
+217.700420 CB_DONE    dur=1325 len=0 b0=00 b1=00
+217.700695 PARSE_FAIL dur=0 len=0 b0=00 b1=00
+217.726011 PARSE_FAIL dur=0 len=0 b0=00 b1=00
+217.730611 RX         dur=30188 len=5 b0=26 b1=01
+217.730658 CB_DONE    dur=47 len=0 b0=00 b1=00
+217.746408 RX         dur=15747 len=5 b0=02 b1=B2
+217.748333 TX         dur=70 len=5 b0=00 b1=33
+217.748342 CB_DONE    dur=1935 len=0 b0=00 b1=00
+217.750617 RX         dur=2272 len=5 b0=02 b1=B2
+217.752541 TX         dur=70 len=5 b0=00 b1=B8
+217.752549 CB_DONE    dur=1933 len=0 b0=00 b1=00
+217.756329 RX         dur=3776 len=10 b0=02 b1=B3
+217.757644 TX         dur=75 len=3 b0=00 b1=78
+217.757653 CB_DONE    dur=1325 len=0 b0=00 b1=00
+217.757908 PARSE_FAIL dur=0 len=0 b0=00 b1=00
+217.783374 PARSE_FAIL dur=0 len=0 b0=00 b1=00
+217.788183 RX         dur=30526 len=5 b0=26 b1=01
+217.788230 CB_DONE    dur=47 len=0 b0=00 b1=00
+217.804039 RX         dur=15806 len=5 b0=02 b1=B2
+217.805962 TX         dur=70 len=5 b0=00 b1=CC
+217.805971 CB_DONE    dur=1933 len=0 b0=00 b1=00
+217.808251 RX         dur=2278 len=5 b0=02 b1=B2
+217.810175 TX         dur=69 len=5 b0=00 b1=2E
+217.810183 CB_DONE    dur=1932 len=0 b0=00 b1=00
+217.813967 RX         dur=3780 len=10 b0=02 b1=B3
+217.815286 TX         dur=79 len=3 b0=00 b1=78
+217.815295 CB_DONE    dur=1329 len=0 b0=00 b1=00
+217.815592 PARSE_FAIL dur=0 len=0 b0=00 b1=00
+217.840993 PARSE_FAIL dur=0 len=0 b0=00 b1=00
+217.845559 RX         dur=30261 len=5 b0=26 b1=01
+217.845606 CB_DONE    dur=47 len=0 b0=00 b1=00
+217.861409 RX         dur=15800 len=5 b0=02 b1=B2
+217.863333 TX         dur=69 len=5 b0=00 b1=A5
+# ...
+221.149191 RX         dur=11816 len=0 b0=00 b1=00
+221.149200 CB_DONE    dur=10 len=0 b0=00 b1=00
+221.179142 RX         dur=29939 len=5 b0=26 b1=01
+221.179188 CB_DONE    dur=47 len=0 b0=00 b1=00
+221.195063 RX         dur=15872 len=5 b0=02 b1=B2
+221.196987 TX         dur=69 len=5 b0=00 b1=EB
+221.196995 CB_DONE    dur=1932 len=0 b0=00 b1=00
+221.208773 RX         dur=11774 len=0 b0=00 b1=00
+221.208782 CB_DONE    dur=10 len=0 b0=00 b1=00
+221.238725 RX         dur=29940 len=5 b0=26 b1=01
+221.238771 CB_DONE    dur=47 len=0 b0=00 b1=00
+221.253050 RX         dur=14275 len=0 b0=00 b1=00
+221.253058 CB_DONE    dur=9 len=0 b0=00 b1=00
+221.253420 RX         dur=358 len=0 b0=00 b1=00
+221.253429 CB_DONE    dur=10 len=0 b0=00 b1=00
+221.253757 PARSE_FAIL dur=0 len=0 b0=00 b1=00
+221.254119 RX         dur=687 len=0 b0=00 b1=00
+221.254127 CB_DONE    dur=9 len=0 b0=00 b1=00
+221.254423 RX         dur=292 len=0 b0=00 b1=00
+221.254432 CB_DONE    dur=10 len=0 b0=00 b1=00
+223.379544 STOP       dur=0 len=0 b0=00 b1=00
+# end

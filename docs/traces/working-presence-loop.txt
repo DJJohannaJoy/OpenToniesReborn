@@ -1,0 +1,35 @@
+# OTTRACE 664695c6 start_tick=31187361 dauer_s=1511 events=403826 rx=128071 tx=106056 txerr=0 parsefail=41626 sof=0 field_on=0 field_off=0 lat_max_us=358
+# lat_hist <250:106053 <300:0 <350:1 <400:2 <500:0 <1000:0 >=1000:0
+# ... (excerpt: last events, normal presence loop)
+1459.733085 TX         dur=75 len=3 b0=00 b1=78
+1459.733094 CB_DONE    dur=1329 len=0 b0=00 b1=00
+1459.735065 RX         dur=1969 len=4 b0=02 b1=26
+1459.736389 TX         dur=80 len=3 b0=00 b1=78
+1459.736397 CB_DONE    dur=1332 len=0 b0=00 b1=00
+1459.736684 RX         dur=283 len=0 b0=00 b1=00
+1459.736692 CB_DONE    dur=9 len=0 b0=00 b1=00
+1459.761964 PARSE_FAIL dur=0 len=0 b0=00 b1=00
+1459.766521 RX         dur=29826 len=5 b0=26 b1=01
+1459.770626 TX         dur=101 len=12 b0=00 b1=00
+1459.770634 CB_DONE    dur=4113 len=0 b0=00 b1=00
+1459.775020 RX         dur=4383 len=12 b0=22 b1=02
+1459.775116 CB_DONE    dur=96 len=0 b0=00 b1=00
+1459.788522 RX         dur=13402 len=5 b0=02 b1=B2
+1459.790450 TX         dur=70 len=5 b0=00 b1=C7
+1459.790459 CB_DONE    dur=1938 len=0 b0=00 b1=00
+1459.792730 RX         dur=2268 len=5 b0=02 b1=B2
+1459.794657 TX         dur=69 len=5 b0=00 b1=61
+1459.794665 CB_DONE    dur=1935 len=0 b0=00 b1=00
+1459.798441 RX         dur=3772 len=10 b0=02 b1=B3
+1459.799761 TX         dur=75 len=3 b0=00 b1=78
+1459.799770 CB_DONE    dur=1330 len=0 b0=00 b1=00
+1459.801736 RX         dur=1963 len=4 b0=02 b1=26
+1459.803064 TX         dur=80 len=3 b0=00 b1=78
+1459.803072 CB_DONE    dur=1336 len=0 b0=00 b1=00
+1459.803347 RX         dur=271 len=0 b0=00 b1=00
+1459.803356 CB_DONE    dur=10 len=0 b0=00 b1=00
+1459.828665 PARSE_FAIL dur=0 len=0 b0=00 b1=00
+1459.833212 RX         dur=29854 len=5 b0=26 b1=01
+1459.837317 TX         dur=101 len=12 b0=00 b1=00
+1459.837325 CB_DONE    dur=4113 len=0 b0=00 b1=00
+1459.841711 RX         dur=4383 len=12 b0=22 b1=02

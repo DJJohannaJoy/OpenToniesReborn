@@ -1,0 +1,83 @@
+diff --git a/lib/nfc/protocols/iso15693_3/iso15693_3_listener.c b/lib/nfc/protocols/iso15693_3/iso15693_3_listener.c
+index 2ea8c20..5e83c53 100644
+--- a/lib/nfc/protocols/iso15693_3/iso15693_3_listener.c
++++ b/lib/nfc/protocols/iso15693_3/iso15693_3_listener.c
+@@ -15,6 +15,7 @@ Iso15693_3Listener* iso15693_3_listener_alloc(Nfc* nfc, Iso15693_3Data* data) {
+     instance->nfc = nfc;
+     instance->data = data;
+     instance->state = Iso15693_3ListenerStateReady;
++    instance->quiet_custom_seen = false;
+     instance->session_state = (Iso15693_3ListenerSessionState){0};
+ 
+     instance->tx_buffer = bit_buffer_alloc(ISO15693_3_LISTENER_BUFFER_SIZE);
+diff --git a/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c b/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c
+index 15c7ab6..6f31d1d 100644
+--- a/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c
++++ b/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c
+@@ -169,6 +169,7 @@ static Iso15693_3Error iso15693_3_listener_stay_quiet_handler(
+     UNUSED(flags);
+ 
+     instance->state = Iso15693_3ListenerStateQuiet;
++    instance->quiet_custom_seen = false;
+     return Iso15693_3ErrorIgnore;
+ }
+ 
+@@ -464,6 +465,7 @@ static Iso15693_3Error iso15693_3_listener_reset_to_ready_handler(
+     UNUSED(flags);
+ 
+     instance->state = Iso15693_3ListenerStateReady;
++    instance->quiet_custom_seen = false;
+     return Iso15693_3ErrorNone;
+ }
+ 
+@@ -796,6 +798,7 @@ Iso15693_3Error iso15693_3_listener_set_extension_handler_table(
+ Iso15693_3Error iso15693_3_listener_ready(Iso15693_3Listener* instance) {
+     furi_assert(instance);
+     instance->state = Iso15693_3ListenerStateReady;
++    instance->quiet_custom_seen = false;
+     return Iso15693_3ErrorNone;
+ }
+ 
+@@ -873,8 +876,18 @@ Iso15693_3Error
+         } else {
+             // If the card is quiet, ignore inventory commands
+             if(instance->state == Iso15693_3ListenerStateQuiet) {
+-                error = Iso15693_3ErrorIgnore;
+-                break;
++                if(instance->quiet_custom_seen) {
++                    // Quiet-state recovery: the reader already sent custom commands
++                    // (e.g. Toniebox GET RANDOM / SET PASSWORD) while we were quiet and now
++                    // polls with INVENTORY again. Its RESET TO READY was lost (frame parse
++                    // failure right after our own response). Without recovery the emulated
++                    // tag stays silent forever and the reader drops it.
++                    instance->state = Iso15693_3ListenerStateReady;
++                    instance->quiet_custom_seen = false;
++                } else {
++                    error = Iso15693_3ErrorIgnore;
++                    break;
++                }
+             }
+ 
+             session_state->selected = false;
+@@ -882,6 +895,7 @@ Iso15693_3Error
+         }
+ 
+         if(request->command >= ISO15693_3_CMD_CUSTOM_START) {
++            if(instance->state == Iso15693_3ListenerStateQuiet) instance->quiet_custom_seen = true;
+             // Custom commands are properly handled in the protocol-specific top-level poller
+             error = iso15693_3_listener_handle_custom_request(
+                 instance, request->data, buf_size - buf_size_min);
+diff --git a/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.h b/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.h
+index 3f4a368..4627717 100644
+--- a/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.h
++++ b/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.h
+@@ -47,6 +47,9 @@ struct Iso15693_3Listener {
+     Nfc* nfc;
+     Iso15693_3Data* data;
+     Iso15693_3ListenerState state;
++    // Set when a custom command arrived while in Quiet state (Toniebox: GET RANDOM/SET PASSWORD).
++    // An INVENTORY after that means the reader's RESET TO READY was lost.
++    bool quiet_custom_seen;
+     Iso15693_3ListenerSessionState session_state;
+     BitBuffer* tx_buffer;
+ 
