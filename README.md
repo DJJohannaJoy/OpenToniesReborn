@@ -82,6 +82,16 @@ The fix lives in the generic ISO 15693 listener, so it should also help other re
 
 The app alone does **not** fix the playback stops; that needs the firmware patch above.
 
+**Changes in V.2:** picture area 64x80. Names that don't fit in 2 lines switch to a small 4x6 font (public domain, from the Momentum examples) with up to 5 lines, so the whole title is readable.
+
+**Pictures:** no pictures are shipped. `tools/` builds them on your own PC for the Tonies on **your** Flipper:
+
+1. Save the file list from the Flipper (`storage.py list "/ext/nfc/Toniebox Figuren"`, `.nfc` lines only) as `<work>/flipper_nfc.txt`, and download [tonies.json](https://github.com/toniebox-reverse-engineering/tonies-json) to `<work>/dl/tonies.json`.
+2. Run `python tools/match_images.py <work>` and then `python tools/gen_icons.py <work>`. You need `pillow` and `rapidfuzz`.
+3. Copy `<work>/out/icons_p` to `/ext/apps_data/toniekids/icons_p` on the Flipper.
+
+Unmatched episodes get the series picture or the series initials.
+
 ## Diagnostics (for your own debugging)
 
 `patches/diagnostics/ottrace-nfc-v-tracer.patch` is a measurement build. It records every RX, TX, callback duration, parse failure and the RX→TX latency histogram into RAM. When emulation stops, it writes them to `/ext/nfc_trace/trace-<tick>.txt`. It contains the fix plus `INV_IGNORED` and `QUIET_RECOV` events, so you can see how often the recovery kicks in.

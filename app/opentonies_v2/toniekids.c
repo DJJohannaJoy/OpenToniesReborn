@@ -16,11 +16,20 @@
 #include <bt/bt_service/bt.h>
 #include <profiles/serial_profile.h>
 
+#include "font_small.h"
+
 #define TONIE_DIR "/ext/nfc/Toniebox Figuren"
 #define ICON_DIR  "/ext/apps_data/toniekids/icons_p" // Hochformat 64x96
 #define ICON_W    64
 #define ICON_H    96
 #define ICON_MAX_BYTES ((ICON_W / 8) * ICON_H) // 768
+// V.2: Bildbereich 64x80, darunter 3 Textzeilen fuer den ganzen Namen
+#define IMG_AREA_H 80
+#define TXT_SEP_Y  81
+#define TXT_Y      90
+#define TXT_LINE_H 9
+#define TXT_Y_SMALL 88
+#define TXT_LINE_H_SMALL 7
 #define FAV_FILE "/ext/apps_data/toniekids/favorites.txt"
 #define SETTINGS_FILE "/ext/apps_data/toniekids/settings.txt"
 #define DURATIONS_FILE "/ext/apps_data/toniekids/durations.txt"
@@ -1031,38 +1040,73 @@ static void ble_sync(App* app) {
 }
 
 // ---------- Zeichnen (Hochformat 64x128) ----------
-static void draw_wrapped_ex(
-    Canvas* c, int x, int y, int w, const char* s, int max_lines, int line_h, int char_w) {
-    int max_chars = char_w > 0 ? w / char_w : 12;
-    if(max_chars < 1) max_chars = 1;
-    if(max_chars > 24) max_chars = 24;
+// V.2: Umbruch nach echter Pixelbreite, letzte Zeile mit ".." wenn der Name noch weitergeht.
+// Schneidet nie mitten in ein UTF-8-Zeichen.
+static bool wrap_px(
+    Canvas* c, int x, int y, int w, const char* s, int max_lines, int line_h, bool draw) {
     const char* p = s;
     int line_no = 0;
+    char line[52];
     while(*p && line_no < max_lines) {
         int n = 0, last_space = -1;
-        while(p[n] && n < max_chars) {
+        while(p[n] && n < 46) {
+            memcpy(line, p, n + 1);
+            line[n + 1] = 0;
+            if((int)canvas_string_width(c, line) > w) break;
             if(p[n] == ' ') last_space = n;
             n++;
         }
+        bool more = p[n] != 0;
         int take = n;
-        if(p[n] && last_space > 0) take = last_space;
-        char line[26];
-        if(take > 25) take = 25;
+        if(more && line_no == max_lines - 1) {
+            while(take > 0) {
+                while(take > 0 && (((unsigned char)p[take]) & 0xC0) == 0x80) take--;
+                memcpy(line, p, take);
+                line[take] = '.';
+                line[take + 1] = '.';
+                line[take + 2] = 0;
+                if((int)canvas_string_width(c, line) <= w) break;
+                take--;
+            }
+            if(draw) canvas_draw_str(c, x, y + line_no * line_h, line);
+            return false;
+        }
+        if(more && last_space > 0) take = last_space;
+        while(take > 1 && (((unsigned char)p[take]) & 0xC0) == 0x80) take--;
+        if(take < 1) take = 1;
         memcpy(line, p, take);
         line[take] = 0;
-        canvas_draw_str(c, x, y + line_no * line_h, line);
+        if(draw) canvas_draw_str(c, x, y + line_no * line_h, line);
         p += take;
         while(*p == ' ') p++;
         line_no++;
     }
+    return *p == 0;
+}
+static void draw_wrapped_px(
+    Canvas* c, int x, int y, int w, const char* s, int max_lines, int line_h) {
+    wrap_px(c, x, y, w, s, max_lines, line_h, true);
+}
+// V.2: Name unter dem Bild. Passt er in 2 Zeilen normaler Schrift, bleibt sie gross;
+// sonst kleine 4x6-Schrift mit bis zu 5 Zeilen, damit der ganze Name zu sehen ist.
+static void draw_name_block(Canvas* c, const char* nm) {
+    canvas_set_font(c, FontSecondary);
+    if(wrap_px(c, 1, TXT_Y, 62, nm, 2, 10, false)) {
+        wrap_px(c, 1, TXT_Y, 62, nm, 2, 10, true);
+        return;
+    }
+    canvas_set_custom_u8g2_font(c, font_small_4x6);
+    wrap_px(c, 1, TXT_Y_SMALL, 62, nm, 5, TXT_LINE_H_SMALL, true);
+    canvas_set_font(c, FontSecondary);
 }
 static void draw_image(App* app, Canvas* canvas) {
     if(app->ic.valid) {
         int x = (ICON_W - app->ic.w) / 2;
-        canvas_draw_xbm(canvas, x, 0, app->ic.w, app->ic.h, app->ic.buf);
+        int h = app->ic.h > IMG_AREA_H ? IMG_AREA_H : app->ic.h; // alte 96er-Bilder oben anzeigen
+        canvas_draw_xbm(canvas, x, 0, app->ic.w, h, app->ic.buf);
     } else {
         canvas_set_font(canvas, FontPrimary);
-        canvas_draw_str_aligned(canvas, 32, 48, AlignCenter, AlignCenter, "?");
+        canvas_draw_str_aligned(canvas, 32, 40, AlignCenter, AlignCenter, "?");
     }
 }
 // Namen gemaess Einstellung aufbereiten (GROSS oder unveraendert).
@@ -1194,16 +1238,16 @@ static void draw_callback(Canvas* canvas, void* ctx) {
             if(app->opt_scroll)
                 draw_marquee(canvas, 2, 55, 60, nm, app->scroll_off);
             else
-                draw_wrapped_ex(canvas, 2, 26, 60, nm, 5, 13, 7);
+                draw_wrapped_px(canvas, 2, 26, 60, nm, 6, 13);
             if(fav) draw_star(canvas, 1, 1);
         } else {
             draw_image(app, canvas);
-            canvas_draw_line(canvas, 0, 98, 63, 98);
+            canvas_draw_line(canvas, 0, TXT_SEP_Y, 63, TXT_SEP_Y);
             canvas_set_font(canvas, FontSecondary);
             if(app->opt_scroll)
-                draw_marquee(canvas, 1, 116, 62, nm, app->scroll_off);
+                draw_marquee(canvas, 1, TXT_Y + TXT_LINE_H, 62, nm, app->scroll_off);
             else
-                draw_wrapped_ex(canvas, 1, 108, 62, nm, 2, 10, 5);
+                draw_name_block(canvas, nm);
             if(fav) draw_star(canvas, 1, 1); // Badge ins Bild (oben links), nicht in den Text
         }
         canvas_set_font(canvas, FontSecondary);
@@ -1226,15 +1270,15 @@ static void draw_callback(Canvas* canvas, void* ctx) {
                 if(app->opt_scroll)
                     draw_marquee(canvas, 2, 55, 60, nm, app->scroll_off);
                 else
-                    draw_wrapped_ex(canvas, 2, 26, 60, nm, 5, 13, 7);
+                    draw_wrapped_px(canvas, 2, 26, 60, nm, 6, 13);
             } else {
                 draw_image(app, canvas);
-                canvas_draw_line(canvas, 0, 98, 63, 98);
+                canvas_draw_line(canvas, 0, TXT_SEP_Y, 63, TXT_SEP_Y);
                 canvas_set_font(canvas, FontSecondary);
                 if(app->opt_scroll)
-                    draw_marquee(canvas, 1, 116, 62, nm, app->scroll_off);
+                    draw_marquee(canvas, 1, TXT_Y + TXT_LINE_H, 62, nm, app->scroll_off);
                 else
-                    draw_wrapped_ex(canvas, 1, 108, 62, nm, 2, 10, 5);
+                    draw_name_block(canvas, nm);
             }
             canvas_set_font(canvas, FontSecondary);
             char cnt[16];
