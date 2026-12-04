@@ -5,6 +5,8 @@
 #include <furi.h>
 #include <stdarg.h>
 #include <gui/gui.h>
+#include <gui/view_dispatcher.h>
+#include <gui/modules/text_input.h>
 #include <input/input.h>
 #include <storage/storage.h>
 #include <nfc/nfc.h>
@@ -87,7 +89,7 @@ static const uint8_t star_bits[] = {
     0x40, 0x00, 0x60, 0x00, 0xe0, 0x00, 0xf0, 0x00, 0xff, 0x0f, 0xfc, 0x03, 0xf8,
     0x01, 0xf8, 0x01, 0xf8, 0x01, 0xbc, 0x03, 0x0c, 0x03, 0x04, 0x02, 0x00, 0x00};
 
-typedef enum { ScreenSeries, ScreenEpisode, ScreenPlay, ScreenSettings } Screen;
+typedef enum { ScreenSeries, ScreenEpisode, ScreenPlay, ScreenSettings, ScreenSearch } Screen;
 
 typedef struct {
     char** items;
@@ -114,7 +116,10 @@ typedef struct {
     StrList episodes;
     size_t episode_idx;
     bool preview; // V.2: Bild-Fenster der gewaehlten Folge (Listenansicht -> OK)
-    char sub[128]; // V.2: geoeffneter Unterordner der Serie ("" = Serienebene)
+    char sub[128];
+    StrList results;     // V.2: Suchtreffer "Serie/(Ordner/)Folge.nfc"
+    size_t result_idx;
+    char query[32]; // V.2: geoeffneter Unterordner der Serie ("" = Serienebene)
     StrList favorites;
 
     TkIcon ic;
@@ -1313,11 +1318,17 @@ static void draw_settings(Canvas* canvas, App* app) {
     canvas_draw_line(canvas, 0, 114, 63, 114);
     canvas_draw_str(canvas, 1, 125, "OK aendert");
 }
+static void draw_results(Canvas* c, App* app);
 static void draw_callback(Canvas* canvas, void* ctx) {
     App* app = ctx;
     furi_mutex_acquire(app->mutex, FuriWaitForever);
     canvas_clear(canvas);
 
+    if(app->screen == ScreenSearch) {
+        draw_results(canvas, app);
+        furi_mutex_release(app->mutex);
+        return;
+    }
     if(app->screen == ScreenSettings) {
         draw_settings(canvas, app);
         furi_mutex_release(app->mutex);
@@ -1354,7 +1365,7 @@ static void draw_callback(Canvas* canvas, void* ctx) {
         char cnt[16];
         snprintf(cnt, sizeof(cnt), "%u/%u", (unsigned)(app->series_idx + 1), (unsigned)app->series.count);
         canvas_draw_str_aligned(canvas, 63, 127, AlignRight, AlignBottom, cnt);
-        canvas_draw_str(canvas, 1, 127, "OK");
+        canvas_draw_str(canvas, 1, 127, "<Suche");
     } else if(app->screen == ScreenEpisode) {
         if(app->episodes.count) {
             char base[80];
@@ -1416,8 +1427,202 @@ static void move_idx(size_t* idx, size_t count, int delta) {
     v %= (long)count;
     *idx = (size_t)v;
 }
+// ---------- V.2: Suche ----------
+// Kleinschreibung, Umlaute als ae/oe/ue/ss (wie in den Dateinamen der Sammlung).
+static void norm_lower(const char* in, char* out, size_t sz) {
+    size_t o = 0;
+    for(size_t i = 0; in[i] && o + 3 < sz; i++) {
+        unsigned char ch = (unsigned char)in[i];
+        if(ch == 0xC3 && in[i + 1]) {
+            unsigned char n = (unsigned char)in[++i];
+            const char* rep = NULL;
+            if(n == 0xA4 || n == 0x84) rep = "ae";
+            else if(n == 0xB6 || n == 0x96) rep = "oe";
+            else if(n == 0xBC || n == 0x9C) rep = "ue";
+            else if(n == 0x9F) rep = "ss";
+            if(rep) {
+                out[o++] = rep[0];
+                out[o++] = rep[1];
+            }
+            continue;
+        }
+        out[o++] = (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : (char)ch;
+    }
+    out[o] = 0;
+}
+typedef struct {
+    ViewDispatcher* vd;
+    bool ok;
+} SearchAsk;
+static void search_done_cb(void* ctx) {
+    SearchAsk* a = ctx;
+    a->ok = true;
+    view_dispatcher_stop(a->vd);
+}
+static bool search_back_cb(void* ctx) {
+    SearchAsk* a = ctx;
+    a->ok = false;
+    view_dispatcher_stop(a->vd);
+    return true;
+}
+// Tastatur des Flippers zeigen. Liefert false bei Zurueck.
+static bool ask_query(App* app) {
+    gui_remove_view_port(app->gui, app->view_port);
+    SearchAsk a = {.vd = view_dispatcher_alloc(), .ok = false};
+    TextInput* ti = text_input_alloc();
+    text_input_set_header_text(ti, "Tonie suchen");
+    text_input_set_minimum_length(ti, 1);
+    text_input_set_result_callback(ti, search_done_cb, &a, app->query, sizeof(app->query), true);
+    view_dispatcher_set_event_callback_context(a.vd, &a);
+    view_dispatcher_set_navigation_event_callback(a.vd, search_back_cb);
+    view_dispatcher_add_view(a.vd, 0, text_input_get_view(ti));
+    view_dispatcher_attach_to_gui(a.vd, app->gui, ViewDispatcherTypeFullscreen);
+    view_dispatcher_switch_to_view(a.vd, 0);
+    view_dispatcher_run(a.vd);
+    view_dispatcher_remove_view(a.vd, 0);
+    view_dispatcher_free(a.vd);
+    text_input_free(ti);
+    gui_add_view_port(app->gui, app->view_port, GuiLayerFullscreen);
+    return a.ok && app->query[0];
+}
+static void search_try(App* app, const char* nq, const char* rel) {
+    char nm[256];
+    norm_lower(rel, nm, sizeof(nm));
+    if(strstr(nm, nq)) strlist_append(&app->results, rel);
+}
+// Alle Folgen (Serie/Folge und Serie/Ordner/Folge) nach dem Suchtext durchgehen.
+static void search_collect(App* app) {
+    strlist_clear(&app->results);
+    app->result_idx = 0;
+    char nq[64];
+    norm_lower(app->query, nq, sizeof(nq));
+    size_t ql = strlen(nq);
+    while(ql && nq[ql - 1] == ' ') nq[--ql] = 0;
+    if(!ql) return;
+    File* d1 = storage_file_alloc(app->storage);
+    File* d2 = storage_file_alloc(app->storage);
+    FileInfo fi;
+    char name[256], name2[256];
+    for(size_t i = 0; i < app->series.count && app->results.count < 300; i++) {
+        const char* se = app->series.items[i];
+        FuriString* p = furi_string_alloc_printf("%s/%s", TONIE_DIR, se);
+        if(storage_dir_open(d1, furi_string_get_cstr(p))) {
+            while(storage_dir_read(d1, &fi, name, sizeof(name)) && app->results.count < 300) {
+                if(fi.flags & FSF_DIRECTORY) {
+                    FuriString* p2 = furi_string_alloc_printf("%s/%s", furi_string_get_cstr(p), name);
+                    if(storage_dir_open(d2, furi_string_get_cstr(p2))) {
+                        FileInfo fi2;
+                        while(storage_dir_read(d2, &fi2, name2, sizeof(name2))) {
+                            if(!(fi2.flags & FSF_DIRECTORY) && ends_with_nfc(name2)) {
+                                FuriString* rel = furi_string_alloc_printf("%s/%s/%s", se, name, name2);
+                                search_try(app, nq, furi_string_get_cstr(rel));
+                                furi_string_free(rel);
+                            }
+                        }
+                    }
+                    storage_dir_close(d2);
+                    furi_string_free(p2);
+                } else if(ends_with_nfc(name)) {
+                    FuriString* rel = furi_string_alloc_printf("%s/%s", se, name);
+                    search_try(app, nq, furi_string_get_cstr(rel));
+                    furi_string_free(rel);
+                }
+            }
+        }
+        storage_dir_close(d1);
+        furi_string_free(p);
+    }
+    storage_file_free(d1);
+    storage_file_free(d2);
+    if(app->results.count > 1) strlist_sort(&app->results);
+}
+// Treffer oeffnen: passende Serie/Ordner laden und direkt das Bild-Fenster zeigen.
+static void open_result(App* app, const char* rel) {
+    const char* s1 = strchr(rel, '/');
+    if(!s1) return;
+    size_t sl = (size_t)(s1 - rel);
+    for(size_t i = 0; i < app->series.count; i++) {
+        const char* se = app->series.items[i];
+        if(strlen(se) != sl || strncmp(se, rel, sl) != 0) continue;
+        app->series_idx = i;
+        const char* rest = s1 + 1;
+        const char* s2 = strchr(rest, '/');
+        app->sub[0] = 0;
+        if(s2) {
+            size_t l = (size_t)(s2 - rest);
+            if(l >= sizeof(app->sub)) l = sizeof(app->sub) - 1;
+            memcpy(app->sub, rest, l);
+            app->sub[l] = 0;
+        }
+        read_level(app, &app->episodes);
+        app->episode_idx = 0;
+        for(size_t j = 0; j < app->episodes.count; j++) {
+            if(strcmp(app->episodes.items[j], rest) == 0) {
+                app->episode_idx = j;
+                break;
+            }
+        }
+        app->screen = ScreenEpisode;
+        app->preview = true;
+        reload_icon(app);
+        return;
+    }
+}
+static void draw_results(Canvas* c, App* app) {
+    canvas_set_font(c, FontSecondary);
+    char hb[64];
+    snprintf(hb, sizeof(hb), "%s (%u)", app->query, (unsigned)app->results.count);
+    fit_line(c, hb, sizeof(hb), 62);
+    canvas_draw_str(c, 1, 8, hb);
+    canvas_draw_line(c, 0, 10, 63, 10);
+    if(!app->results.count) {
+        canvas_draw_str(c, 2, 30, "Nichts");
+        canvas_draw_str(c, 2, 42, "gefunden");
+    }
+    const size_t rows = 10;
+    const int rh = 10, y0 = 12;
+    size_t idx = app->result_idx, n = app->results.count;
+    size_t top = idx >= rows / 2 ? idx - rows / 2 : 0;
+    if(n <= rows)
+        top = 0;
+    else if(top > n - rows)
+        top = n - rows;
+    for(size_t r = 0; r < rows && top + r < n; r++) {
+        size_t i = top + r;
+        char base[160];
+        strip_nfc(app->results.items[i], base, sizeof(base));
+        const char* leaf = strrchr(base, '/');
+        char nm[160], up[160];
+        snprintf(nm, sizeof(nm), "%s", leaf ? leaf + 1 : base);
+        disp_name(app, nm, up, sizeof(up));
+        fit_line(c, up, sizeof(up), 60);
+        int y = y0 + (int)r * rh;
+        if(i == idx) {
+            canvas_draw_box(c, 0, y, 64, rh);
+            canvas_set_color(c, ColorWhite);
+        }
+        canvas_draw_str(c, 2, y + 8, up);
+        canvas_set_color(c, ColorBlack);
+    }
+    canvas_draw_line(c, 0, 114, 63, 114);
+    canvas_draw_str(c, 1, 125, "OK=BILD");
+}
 static void handle_key(App* app, InputKey key) {
     // Alle Pfeilrichtungen navigieren (orientierungs-robust); Halten = schnell.
+    if(app->screen == ScreenSearch) {
+        size_t n = app->results.count;
+        if(key == InputKeyUp || key == InputKeyLeft) {
+            move_idx(&app->result_idx, n, -1);
+        } else if(key == InputKeyDown || key == InputKeyRight) {
+            move_idx(&app->result_idx, n, +1);
+        } else if(key == InputKeyOk && n) {
+            open_result(app, app->results.items[app->result_idx]);
+        } else if(key == InputKeyBack) {
+            app->screen = ScreenSeries;
+            reload_icon(app);
+        }
+        return;
+    }
     if(app->screen == ScreenSeries) {
         size_t n = app->series.count;
         switch(key) {
@@ -1568,6 +1773,7 @@ static App* app_alloc(void) {
     view_port_set_orientation(app->view_port, ViewPortOrientationVertical);
     strlist_init(&app->series);
     strlist_init(&app->episodes);
+    strlist_init(&app->results);
     strlist_init(&app->favorites);
     app->screen = ScreenSeries;
     app->running = true;
@@ -1590,6 +1796,7 @@ static void app_free(App* app) {
     view_port_free(app->view_port);
     strlist_clear(&app->series);
     strlist_clear(&app->episodes);
+    strlist_clear(&app->results);
     strlist_clear(&app->favorites);
     furi_record_close(RECORD_GUI);
     furi_record_close(RECORD_STORAGE);
@@ -1670,7 +1877,17 @@ int32_t toniekids_app(void* p) {
 
             bool nav = (event.key == InputKeyUp || event.key == InputKeyDown ||
                         event.key == InputKeyLeft || event.key == InputKeyRight);
-            if(event.type == InputTypeShort || (event.type == InputTypeRepeat && nav)) {
+            if(event.type == InputTypeShort && event.key == InputKeyLeft &&
+               app->screen == ScreenSeries) {
+                // V.2: Links auf der Serienliste = Suche mit Tastatur
+                if(ask_query(app)) {
+                    furi_mutex_acquire(app->mutex, FuriWaitForever);
+                    search_collect(app);
+                    app->screen = ScreenSearch;
+                    furi_mutex_release(app->mutex);
+                }
+                view_port_update(app->view_port);
+            } else if(event.type == InputTypeShort || (event.type == InputTypeRepeat && nav)) {
                 furi_mutex_acquire(app->mutex, FuriWaitForever);
                 handle_key(app, event.key);
                 furi_mutex_release(app->mutex);

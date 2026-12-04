@@ -94,6 +94,12 @@ The fix lives in the generic ISO 15693 listener, so it should also help other re
 
 The app alone does **not** fix the playback stops; that needs the firmware patch above.
 
+**Using the app:**
+
+- **List view** (default): folders and subfolders are shown like in the Flipper NFC app. *OK* opens a folder. *OK* on an episode shows its picture with the full name, and a second *OK* plays it. *Back* goes up one level.
+- **Search:** press *Left* on the series list. The Flipper keyboard opens. Type part of a name (umlauts as ae/oe/ue) and confirm. All matching episodes from all folders are listed, and *OK* opens one.
+- **Setup:** hold *Back*. *Ansicht* switches between the list and the old picture-per-entry view.
+
 **Changes in V.2:** picture area 64x80. Names that don't fit in 2 lines switch to a small 4x6 font (public domain, from the Momentum examples) with up to 5 lines, so the whole title is readable.
 
 **Pictures:** no pictures are shipped. `tools/` builds them on your own PC for the Tonies on **your** Flipper:
@@ -143,6 +149,12 @@ The patches are derived from Momentum firmware and are licensed under **GPL-3.0*
 **Lösung:** Der Patch in `patches/` sorgt dafür, dass der Tonie selbst wieder aufwacht, wenn die Box nach den Passwort-Befehlen erneut nach ihm fragt. Im normalen Ablauf ändert sich nichts.
 
 **App:** In `app/` liegt die App **OpenTonies V.2**, eine umbenannte Version der OpenTonies-App von ElektroGandhi (MIT). Auf dem Flipper findest du sie unter *Apps → NFC → OpenTonies V.2*. Sie nutzt denselben Datenordner wie das Original, deine Favoriten und Bilder bleiben also erhalten. Die Tonie-Dateien gehören nach `/ext/nfc/Toniebox Figuren/<Serie>/<Folge>.nfc`. Das ist dieselbe Ordnerstruktur wie in der Community-Sammlung [nortakales/flipper-zero-tonies](https://github.com/nortakales/flipper-zero-tonies) (deutsche Liste: [German/README.md](https://github.com/nortakales/flipper-zero-tonies/blob/master/German/README.md)). Nur Dateien von Figuren nutzen, die dir gehören. Die fertige Datei `app/prebuilt/opentonies_v2.fap` kommt nach `/ext/apps/NFC/`. Die Firmware-Korrektur braucht es trotzdem.
+
+**Bedienung:**
+
+- **Liste** (Standard): Ordner und Unterordner wie in der NFC-App. *OK* auf eine Folge zeigt ihr Bild mit ganzem Namen, ein zweites *OK* spielt sie ab. *Zurück* geht eine Ebene hoch.
+- **Suche:** auf der Serienliste *Links* drücken, dann kommt die Tastatur. Einen Teil des Namens tippen (Umlaute als ae/oe/ue). Die Treffer aus allen Ordnern erscheinen als Liste.
+- **Setup:** *Zurück* lange drücken. Unter *Ansicht* kannst du zwischen Liste und Bildern wechseln.
 
 **Anleitung:** siehe „How to use“ oben. Patch auf die Momentum-Quellen anwenden, mit `fbt` bauen und das Update-Paket auf den Flipper spielen.
 
