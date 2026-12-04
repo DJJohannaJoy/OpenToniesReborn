@@ -113,6 +113,7 @@ typedef struct {
     size_t series_idx;
     StrList episodes;
     size_t episode_idx;
+    char sub[128]; // V.2: geoeffneter Unterordner der Serie ("" = Serienebene)
     StrList favorites;
 
     TkIcon ic;
@@ -336,6 +337,51 @@ static void read_dir(App* app, const char* path, bool want_dirs, StrList* out) {
     }
     if(out->count > 1) strlist_sort(out);
 }
+// V.2: Ordner wie in der NFC-App. Auf der Serienebene stehen Unterordner als eigene
+// Eintraege ("Conni/"), OK oeffnet sie. Folgen darin behalten den Praefix "Conni/...",
+// damit Pfad, Bild und Spieldauer unveraendert funktionieren.
+static bool is_folder_item(const char* s) {
+    size_t n = strlen(s);
+    return n > 0 && s[n - 1] == '/';
+}
+static void read_level(App* app, StrList* out) {
+    StrList dirs, files;
+    strlist_init(&dirs);
+    strlist_init(&files);
+    strlist_clear(out);
+    if(!app->series.count) return;
+    FuriString* p = furi_string_alloc_printf("%s/%s", TONIE_DIR, app->series.items[app->series_idx]);
+    if(app->sub[0]) furi_string_cat_printf(p, "/%s", app->sub);
+    File* dir = storage_file_alloc(app->storage);
+    if(storage_dir_open(dir, furi_string_get_cstr(p))) {
+        FileInfo fi;
+        char name[256];
+        while(storage_dir_read(dir, &fi, name, sizeof(name))) {
+            bool is_dir = (fi.flags & FSF_DIRECTORY);
+            FuriString* e = NULL;
+            if(is_dir && !app->sub[0]) {
+                e = furi_string_alloc_printf("%s/", name);
+                strlist_append(&dirs, furi_string_get_cstr(e));
+            } else if(!is_dir && ends_with_nfc(name)) {
+                if(app->sub[0])
+                    e = furi_string_alloc_printf("%s/%s", app->sub, name);
+                else
+                    e = furi_string_alloc_printf("%s", name);
+                strlist_append(&files, furi_string_get_cstr(e));
+            }
+            if(e) furi_string_free(e);
+        }
+    }
+    storage_dir_close(dir);
+    storage_file_free(dir);
+    furi_string_free(p);
+    if(dirs.count > 1) strlist_sort(&dirs);
+    if(files.count > 1) strlist_sort(&files);
+    for(size_t i = 0; i < dirs.count; i++) strlist_append(out, dirs.items[i]); // Ordner zuerst
+    for(size_t i = 0; i < files.count; i++) strlist_append(out, files.items[i]);
+    strlist_clear(&dirs);
+    strlist_clear(&files);
+}
 
 // ---------- Icon laden ----------
 static void reload_icon(App* app) {
@@ -356,10 +402,11 @@ static void reload_icon(App* app) {
         furi_string_printf(p, "%s/%s/_series.fxbm", ICON_DIR, series);
     } else {
         size_t n = strlen(item);
-        size_t base = (n > 4) ? n - 4 : n;
+        bool folder = is_folder_item(item);
+        size_t base = folder ? n - 1 : ((n > 4) ? n - 4 : n);
         furi_string_printf(p, "%s/%s/", ICON_DIR, series);
         for(size_t i = 0; i < base; i++) furi_string_push_back(p, item[i]);
-        furi_string_cat_str(p, ".fxbm");
+        furi_string_cat_str(p, folder ? "/_series.fxbm" : ".fxbm");
     }
     File* f = storage_file_alloc(app->storage);
     if(storage_file_open(f, furi_string_get_cstr(p), FSAM_READ, FSOM_OPEN_EXISTING)) {
@@ -771,6 +818,7 @@ static bool select_by_path(App* app, const char* rel) {
         furi_string_printf(p, "%s/%s", TONIE_DIR, s);
         read_dir(app, furi_string_get_cstr(p), false, &app->episodes);
         furi_string_free(p);
+        app->sub[0] = 0; // Bluetooth-Auswahl nutzt die flache Liste
         const char* ep = slash + 1;
         for(size_t j = 0; j < app->episodes.count; j++) {
             if(strcmp(app->episodes.items[j], ep) == 0) {
@@ -1120,22 +1168,6 @@ static void disp_name(App* app, const char* raw, char* out, size_t out_sz) {
         out[n] = 0;
     }
 }
-// Laufschrift: passt der Text in die Breite w, statisch; sonst laeuft er horizontal durch
-// (nahtlos wiederholt), damit auch lange Namen komplett gelesen werden koennen.
-static void draw_marquee(Canvas* c, int x, int y, int w, const char* s, uint16_t off) {
-    uint16_t tw = canvas_string_width(c, s);
-    if((int)tw <= w) {
-        canvas_draw_str(c, x, y, s);
-        return;
-    }
-    int period = (int)tw + 16; // Scroll-Distanz (Textbreite + Luecke)
-    int pause = 8;             // kurzer Halt am Anfang jedes Durchlaufs (Namensanfang lesbar)
-    int px = (int)(off >> 3);  // off ist in 1/8-Pixel -> ganze Pixel
-    int t = px % (period + pause);
-    int o = (t < pause) ? 0 : (t - pause);
-    canvas_draw_str(c, x - o, y, s);
-    canvas_draw_str(c, x - o + period, y, s);
-}
 // Favoriten-Stern deckend zeichnen (raeumt den Hintergrund frei), damit er auch ueber
 // der Laufschrift sichtbar bleibt.
 static void draw_star(Canvas* c, int x, int y) {
@@ -1235,19 +1267,13 @@ static void draw_callback(Canvas* canvas, void* ctx) {
         disp_name(app, sname, nm, sizeof(nm));
         if(app->opt_hide_images) {
             canvas_set_font(canvas, FontPrimary);
-            if(app->opt_scroll)
-                draw_marquee(canvas, 2, 55, 60, nm, app->scroll_off);
-            else
-                draw_wrapped_px(canvas, 2, 26, 60, nm, 6, 13);
+            draw_wrapped_px(canvas, 2, 26, 60, nm, 6, 13);
             if(fav) draw_star(canvas, 1, 1);
         } else {
             draw_image(app, canvas);
             canvas_draw_line(canvas, 0, TXT_SEP_Y, 63, TXT_SEP_Y);
             canvas_set_font(canvas, FontSecondary);
-            if(app->opt_scroll)
-                draw_marquee(canvas, 1, TXT_Y + TXT_LINE_H, 62, nm, app->scroll_off);
-            else
-                draw_name_block(canvas, nm);
+            draw_name_block(canvas, nm);
             if(fav) draw_star(canvas, 1, 1); // Badge ins Bild (oben links), nicht in den Text
         }
         canvas_set_font(canvas, FontSecondary);
@@ -1258,7 +1284,12 @@ static void draw_callback(Canvas* canvas, void* ctx) {
     } else if(app->screen == ScreenEpisode) {
         if(app->episodes.count) {
             char base[80];
+            bool folder = is_folder_item(app->episodes.items[app->episode_idx]);
             strip_nfc(app->episodes.items[app->episode_idx], base, sizeof(base));
+            if(folder) {
+                size_t bl = strlen(base);
+                if(bl && base[bl - 1] == '/') base[bl - 1] = 0;
+            }
             // Folge aus einem Unterordner: nur ihren eigenen Namen zeigen.
             const char* leaf = strrchr(base, '/');
             const char* ep =
@@ -1267,18 +1298,12 @@ static void draw_callback(Canvas* canvas, void* ctx) {
             disp_name(app, ep, nm, sizeof(nm));
             if(app->opt_hide_images) {
                 canvas_set_font(canvas, FontPrimary);
-                if(app->opt_scroll)
-                    draw_marquee(canvas, 2, 55, 60, nm, app->scroll_off);
-                else
-                    draw_wrapped_px(canvas, 2, 26, 60, nm, 6, 13);
+                draw_wrapped_px(canvas, 2, 26, 60, nm, 6, 13);
             } else {
                 draw_image(app, canvas);
                 canvas_draw_line(canvas, 0, TXT_SEP_Y, 63, TXT_SEP_Y);
                 canvas_set_font(canvas, FontSecondary);
-                if(app->opt_scroll)
-                    draw_marquee(canvas, 1, TXT_Y + TXT_LINE_H, 62, nm, app->scroll_off);
-                else
-                    draw_name_block(canvas, nm);
+                draw_name_block(canvas, nm);
             }
             canvas_set_font(canvas, FontSecondary);
             char cnt[16];
@@ -1286,7 +1311,7 @@ static void draw_callback(Canvas* canvas, void* ctx) {
                 cnt, sizeof(cnt), "%u/%u", (unsigned)(app->episode_idx + 1),
                 (unsigned)app->episodes.count);
             canvas_draw_str_aligned(canvas, 63, 127, AlignRight, AlignBottom, cnt);
-            canvas_draw_str(canvas, 1, 127, "OK=PLAY");
+            canvas_draw_str(canvas, 1, 127, folder ? "OK=AUF" : "OK=PLAY");
         } else {
             canvas_set_font(canvas, FontSecondary);
             canvas_draw_str(canvas, 2, 112, "KEINE GESCHICHTEN");
@@ -1332,10 +1357,8 @@ static void handle_key(App* app, InputKey key) {
             break;
         case InputKeyOk: {
             if(!app->series.count) break; // leere Sammlung: kein items[0]-Deref
-            FuriString* p = furi_string_alloc();
-            furi_string_printf(p, "%s/%s", TONIE_DIR, app->series.items[app->series_idx]);
-            read_dir(app, furi_string_get_cstr(p), false, &app->episodes);
-            furi_string_free(p);
+            app->sub[0] = 0;
+            read_level(app, &app->episodes);
             app->episode_idx = 0;
             app->screen = ScreenEpisode;
             reload_icon(app);
@@ -1361,11 +1384,37 @@ static void handle_key(App* app, InputKey key) {
             reload_icon(app);
             break;
         case InputKeyOk:
-            if(emulate_start(app)) app->screen = ScreenPlay;
+            if(n && is_folder_item(app->episodes.items[app->episode_idx])) {
+                const char* it = app->episodes.items[app->episode_idx];
+                size_t l = strlen(it) - 1;
+                if(l >= sizeof(app->sub)) l = sizeof(app->sub) - 1;
+                memcpy(app->sub, it, l);
+                app->sub[l] = 0;
+                read_level(app, &app->episodes);
+                app->episode_idx = 0;
+                reload_icon(app);
+            } else if(emulate_start(app)) {
+                app->screen = ScreenPlay;
+            }
             break;
         case InputKeyBack:
-            app->screen = ScreenSeries;
-            reload_icon(app);
+            if(app->sub[0]) {
+                char was[sizeof(app->sub) + 1];
+                snprintf(was, sizeof(was), "%s/", app->sub);
+                app->sub[0] = 0;
+                read_level(app, &app->episodes);
+                app->episode_idx = 0;
+                for(size_t i = 0; i < app->episodes.count; i++) {
+                    if(strcmp(app->episodes.items[i], was) == 0) {
+                        app->episode_idx = i;
+                        break;
+                    }
+                }
+                reload_icon(app);
+            } else {
+                app->screen = ScreenSeries;
+                reload_icon(app);
+            }
             break;
         default:
             break;
