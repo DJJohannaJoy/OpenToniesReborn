@@ -79,7 +79,7 @@ static const char* const SCROLL_NAME[] =
 #define SETTINGS_COUNT 11
 static const char* const SETTING_LABEL[] = {"Schrift",    "Bilder",      "LED",
                                             "LED-Farbe",  "Helligkeit",  "Auto-Timer",
-                                            "Puffer",     "Aktion",      "Laufschrift",
+                                            "Puffer",     "Aktion",      "Ansicht",
                                             "Log",        "Bluetooth"};
 
 // 13x13 Stern (Favoriten-Marker), XBM LSB-first
@@ -132,6 +132,7 @@ typedef struct {
     uint8_t opt_timer_idx;  // Index in TIMER_* (0 = Aus)
     uint8_t opt_puffer_idx; // Index in PUFFER_* (Spielraum auf die Timer-Zeit)
     bool opt_timer_action;  // false = Aus (Strom sparen), true = Replay-Bounce
+    bool opt_list;          // V.2: Liste wie in der NFC-App (true) oder Bild pro Eintrag
     uint8_t opt_scroll;     // Laufschrift-Tempo: 0=Aus, 1..4 = sehr langsam..schnell
     bool opt_log;           // Diagnose-Log nach log.txt schreiben
     bool opt_ble;           // Fernsteuerung per Bluetooth (Handy-Bibliothek)
@@ -493,6 +494,7 @@ static void load_settings(App* app) {
     app->opt_puffer_idx = PUFFER_DEFAULT;
     app->opt_timer_action = false;// Aktion: Aus
     app->opt_scroll = 0;          // Laufschrift aus
+    app->opt_list = true;         // V.2: Listenansicht
     app->opt_log = false;         // Log aus
     // Default AUS: die App soll sich ohne Zutun genau wie bisher verhalten. Wer die
     // Handy-Bibliothek will, schaltet Bluetooth einmal im Setup an - das haelt.
@@ -514,6 +516,7 @@ static void load_settings(App* app) {
         app->opt_timer_action = cfg_int(buf, "timer_action=", 0) != 0;
         app->opt_scroll = (uint8_t)((unsigned)cfg_int(buf, "scroll=", 0) % SCROLL_COUNT);
         app->opt_log = cfg_int(buf, "log=", 0) != 0;
+        app->opt_list = cfg_int(buf, "list=", 1) != 0;
         app->opt_ble = cfg_int(buf, "ble=", 0) != 0;
     }
     storage_file_close(f);
@@ -527,11 +530,11 @@ static void save_settings(App* app) {
         int m = snprintf(
             line, sizeof(line),
             "uppercase=%d\nhide_images=%d\nled_on=%d\nled_color=%d\nled_bright=%d\n"
-            "timer_idx=%d\npuffer_idx=%d\ntimer_action=%d\nscroll=%d\nlog=%d\nble=%d\n",
+            "timer_idx=%d\npuffer_idx=%d\ntimer_action=%d\nscroll=%d\nlog=%d\nble=%d\nlist=%d\n",
             app->opt_uppercase ? 1 : 0, app->opt_hide_images ? 1 : 0, app->opt_led_on ? 1 : 0,
             app->opt_led_color, app->opt_led_bright, app->opt_timer_idx, app->opt_puffer_idx,
             app->opt_timer_action ? 1 : 0, app->opt_scroll, app->opt_log ? 1 : 0,
-            app->opt_ble ? 1 : 0);
+            app->opt_ble ? 1 : 0, app->opt_list ? 1 : 0);
         if(m > 0) storage_file_write(f, line, (size_t)m);
     }
     storage_file_close(f);
@@ -1203,7 +1206,7 @@ static void setting_value(App* app, int i, char* out, size_t n) {
     case 5: snprintf(out, n, "%s", TIMER_NAME[app->opt_timer_idx]); break;
     case 6: snprintf(out, n, "%s", PUFFER_NAME[app->opt_puffer_idx]); break;
     case 7: snprintf(out, n, "%s", app->opt_timer_action ? "Replay" : "Aus"); break;
-    case 8: snprintf(out, n, "%s", SCROLL_NAME[app->opt_scroll]); break;
+    case 8: snprintf(out, n, "%s", app->opt_list ? "Liste" : "Bilder"); break;
     case 9: snprintf(out, n, "%s", app->opt_log ? "AN" : "AUS"); break;
     case 10:
         // Zeigt nicht nur die Einstellung, sondern den tatsaechlichen Funkzustand:
@@ -1220,6 +1223,74 @@ static void setting_value(App* app, int i, char* out, size_t n) {
 }
 // Versteckte Setup-Seite (Zugang: langes Zurueck auf der Serien-/Episoden-Ebene).
 // Scrollbare Liste, 3 Eintraege sichtbar; OK aendert, Zurueck speichert.
+// V.2: Zeile auf Breite kuerzen, mit ".." am Ende.
+static void fit_line(Canvas* c, char* s, size_t sz, int w) {
+    if((int)canvas_string_width(c, s) <= w) return;
+    size_t n = strlen(s);
+    char t[96];
+    t[0] = 0;
+    while(n > 0) {
+        n--;
+        while(n > 0 && (((unsigned char)s[n]) & 0xC0) == 0x80) n--;
+        s[n] = 0;
+        snprintf(t, sizeof(t), "%s..", s);
+        if((int)canvas_string_width(c, t) <= w) break;
+    }
+    snprintf(s, sz, "%s", t);
+}
+// V.2: Listenansicht wie in der NFC-App: Kopfzeile = aktueller Ordner, darunter
+// 10 Zeilen, Auswahl invertiert, Unterordner mit "/" am Ende.
+static void draw_list(Canvas* c, App* app, bool eps) {
+    StrList* l = eps ? &app->episodes : &app->series;
+    size_t idx = eps ? app->episode_idx : app->series_idx;
+    canvas_set_font(c, FontSecondary);
+    char hb[200];
+    if(eps && app->sub[0])
+        snprintf(hb, sizeof(hb), "%s/%s", app->series.items[app->series_idx], app->sub);
+    else if(eps)
+        snprintf(hb, sizeof(hb), "%s", app->series.items[app->series_idx]);
+    else
+        snprintf(hb, sizeof(hb), "Toniebox Figuren");
+    fit_line(c, hb, sizeof(hb), 62);
+    canvas_draw_str(c, 1, 8, hb);
+    canvas_draw_line(c, 0, 10, 63, 10);
+    const size_t rows = 10;
+    const int rh = 10, y0 = 12;
+    size_t top = idx >= rows / 2 ? idx - rows / 2 : 0;
+    if(l->count <= rows)
+        top = 0;
+    else if(top > l->count - rows)
+        top = l->count - rows;
+    for(size_t r = 0; r < rows && top + r < l->count; r++) {
+        size_t i = top + r;
+        const char* raw = l->items[i];
+        char nm[96];
+        if(eps) {
+            char base[80];
+            bool f = is_folder_item(raw);
+            strip_nfc(raw, base, sizeof(base));
+            size_t bl = strlen(base);
+            if(f && bl) base[bl - 1] = 0;
+            const char* leaf = strrchr(base, '/');
+            const char* ep =
+                strip_series_prefix(leaf ? leaf + 1 : base, app->series.items[app->series_idx]);
+            snprintf(nm, sizeof(nm), "%s%s", ep, f ? "/" : "");
+        } else {
+            snprintf(nm, sizeof(nm), "%s%s", is_favorite(app, raw) ? "*" : "", raw);
+        }
+        char up[96];
+        disp_name(app, nm, up, sizeof(up));
+        fit_line(c, up, sizeof(up), 60);
+        int y = y0 + (int)r * rh;
+        if(i == idx) {
+            canvas_draw_box(c, 0, y, 64, rh);
+            canvas_set_color(c, ColorWhite);
+        }
+        canvas_draw_str(c, 2, y + 8, up);
+        canvas_set_color(c, ColorBlack);
+    }
+    canvas_draw_line(c, 0, 114, 63, 114);
+}
 static void draw_settings(Canvas* canvas, App* app) {
     canvas_set_font(canvas, FontPrimary);
     canvas_draw_str_aligned(canvas, 32, 6, AlignCenter, AlignTop, "SETUP");
@@ -1265,7 +1336,9 @@ static void draw_callback(Canvas* canvas, void* ctx) {
         bool fav = is_favorite(app, sname);
         char nm[80];
         disp_name(app, sname, nm, sizeof(nm));
-        if(app->opt_hide_images) {
+        if(app->opt_list) {
+            draw_list(canvas, app, false);
+        } else if(app->opt_hide_images) {
             canvas_set_font(canvas, FontPrimary);
             draw_wrapped_px(canvas, 2, 26, 60, nm, 6, 13);
             if(fav) draw_star(canvas, 1, 1);
@@ -1296,7 +1369,9 @@ static void draw_callback(Canvas* canvas, void* ctx) {
                 strip_series_prefix(leaf ? leaf + 1 : base, app->series.items[app->series_idx]);
             char nm[80];
             disp_name(app, ep, nm, sizeof(nm));
-            if(app->opt_hide_images) {
+            if(app->opt_list) {
+                draw_list(canvas, app, true);
+            } else if(app->opt_hide_images) {
                 canvas_set_font(canvas, FontPrimary);
                 draw_wrapped_px(canvas, 2, 26, 60, nm, 6, 13);
             } else {
@@ -1445,7 +1520,7 @@ static void handle_key(App* app, InputKey key) {
             case 5: app->opt_timer_idx = (app->opt_timer_idx + 1) % TIMER_COUNT; break;
             case 6: app->opt_puffer_idx = (app->opt_puffer_idx + 1) % PUFFER_COUNT; break;
             case 7: app->opt_timer_action = !app->opt_timer_action; break;
-            case 8: app->opt_scroll = (app->opt_scroll + 1) % SCROLL_COUNT; break;
+            case 8: app->opt_list = !app->opt_list; break;
             case 9:
                 app->opt_log = !app->opt_log;
                 if(app->opt_log) log_start(app); // frisches Log beim Einschalten
