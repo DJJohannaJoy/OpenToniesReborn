@@ -265,7 +265,7 @@ def autocrop(rgb, thr=18):
 
 def atkinson(g):
     w, h = g.size
-    a = [float(v) for v in g.getdata()]
+    a = [float(v) for v in g.convert("L").tobytes()]
     for y in range(h):
         for x in range(w):
             i = y * w + x

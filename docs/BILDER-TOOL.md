@@ -4,6 +4,19 @@
 
 Im Repo liegen **keine Tonie-Bilder**. Die Bilder gehören Boxine (tonies®) und dürfen hier nicht weiterverbreitet werden. Damit die App trotzdem Bilder zeigt, gibt es das Tool `tools/tonie_bilder.py`. Es holt die Bilder **für deine eigenen Figuren** und spielt sie auf deinen Flipper.
 
+## Einfachster Weg (Windows, Doppelklick)
+
+1. **Python installieren** (einmalig): <https://www.python.org/downloads/>. Beim Installieren unbedingt **„Add Python to PATH“** anhaken.
+2. **Dieses Repo herunterladen:** oben auf GitHub der grüne Knopf **Code**, dann **Download ZIP**. Die ZIP-Datei entpacken.
+3. **Flipper per USB-Kabel** an den PC stecken. **qFlipper und Flipper Lab schließen.**
+4. Im entpackten Ordner `tools` die Datei **`START_Windows.bat`** doppelklicken.
+
+Das Skript installiert die nötigen Python-Pakete, spielt die App auf den Flipper (`/ext/apps/NFC/`) und lädt dann die Bilder zu deinen Tonies. Am Ende steht „FERTIG“. Danach die App auf dem Flipper neu starten.
+
+Wenn Windows beim Doppelklick „Der Computer wurde durch Windows geschützt“ zeigt: **Weitere Informationen**, dann **Trotzdem ausführen**.
+
+Die Firmware-Korrektur gegen das Abbrechen der Wiedergabe ist ein eigener Schritt, siehe README.
+
 ## Was das Tool macht
 
 Das Tool läuft auf deinem **PC** (Windows, Mac oder Linux), **nicht auf dem Flipper**. Der Flipper ist nur das Ziel.
@@ -95,6 +108,8 @@ Tipp: Erst mit `--trocken` schauen, was gefunden wird. In der Ausgabe heißt `OK
 ---
 
 ## English
+
+**Easiest way (Windows):** install Python from <https://www.python.org/downloads/> (tick "Add Python to PATH"), download this repo (green **Code** button, **Download ZIP**) and unzip it, plug in the Flipper via USB, close qFlipper, then double-click **`tools/START_Windows.bat`**. It installs the app and the pictures. Restart the app afterwards.
 
 The repo ships **no Tonie pictures** (they belong to Boxine). `tools/tonie_bilder.py` runs on your **PC** and:
 
