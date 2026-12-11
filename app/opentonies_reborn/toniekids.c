@@ -1268,27 +1268,32 @@ static size_t utf8_len_at(const char* s, size_t i) {
 }
 // Text einer Listenzeile. Ist es die markierte Zeile und zu lang, laeuft der ganze
 // Name als Laufschrift durch ("Name   Name" endlos); sonst wie bisher mit "..".
+// Wichtig: Zeichnen laeuft im GUI-Thread mit nur 2 KB Stack. Die Puffer sind deshalb
+// statisch statt lokal (sonst Stack-Ueberlauf = Absturz). Nur der GUI-Thread zeichnet.
+static char row_t[160];
+static char row_loop[330];
+static char row_tmp[330];
 static void draw_row_text(Canvas* c, App* app, int x, int y, int w, const char* s, bool sel) {
     if(!sel || (int)canvas_string_width(c, (char*)s) <= w) {
-        char t[160];
-        snprintf(t, sizeof(t), "%s", s);
-        fit_line(c, t, sizeof(t), w);
+        char* t = row_t;
+        snprintf(t, sizeof(row_t), "%s", s);
+        fit_line(c, t, sizeof(row_t), w);
         canvas_draw_str(c, x, y, t);
         return;
     }
     app->marquee_active = true;
-    char loop[330];
-    snprintf(loop, sizeof(loop), "%s" MARQUEE_GAP, s);
+    char* loop = row_loop;
+    snprintf(loop, sizeof(row_loop), "%s" MARQUEE_GAP, s);
     int period = (int)canvas_string_width(c, loop); // Breite bis zum Neuanfang
     size_t half = strlen(loop);
-    snprintf(loop + half, sizeof(loop) - half, "%s", s);
+    snprintf(loop + half, sizeof(row_loop) - half, "%s", s);
     int px = (int)(app->scroll_off / 8u);
     int cycle = period + MARQUEE_PAUSE_PX;
     int t = cycle > 0 ? px % cycle : 0;
     int shift = t < MARQUEE_PAUSE_PX ? 0 : t - MARQUEE_PAUSE_PX;
     // Startzeichen: so viele Zeichen ueberspringen, bis ihre Breite den Versatz erreicht.
     size_t start = 0;
-    char tmp[330];
+    char* tmp = row_tmp;
     while(loop[start] && start < half) {
         size_t n = utf8_len_at(loop, start);
         memcpy(tmp, loop, start + n);
@@ -1301,7 +1306,7 @@ static void draw_row_text(Canvas* c, App* app, int x, int y, int w, const char* 
     const char* p = loop + start;
     while(p[len]) {
         size_t n = utf8_len_at(p, len);
-        if(len + n >= sizeof(tmp)) break;
+        if(len + n >= sizeof(row_tmp)) break;
         memcpy(tmp, p, len + n);
         tmp[len + n] = 0;
         if((int)canvas_string_width(c, tmp) > w) break;
