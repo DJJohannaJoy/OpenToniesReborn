@@ -78,6 +78,11 @@ static const uint8_t SCROLL_STEP[] = {0, 2, 4, 8, 14};
 static const char* const SCROLL_NAME[] =
     {"Aus", "sehr langsam", "langsam", "mittel", "schnell"};
 #define SCROLL_COUNT 5
+// Laufschrift der markierten Listenzeile: 1/8-Pixel pro Tick (120 ms) -> ca. 25 px/s,
+// am Anfang kurz stehen bleiben, damit man den Anfang lesen kann.
+#define MARQUEE_STEP     26
+#define MARQUEE_PAUSE_PX 20
+#define MARQUEE_GAP      "   "
 #define SETTINGS_COUNT 11
 static const char* const SETTING_LABEL[] = {"Schrift",    "Bilder",      "LED",
                                             "LED-Farbe",  "Helligkeit",  "Auto-Timer",
@@ -161,7 +166,8 @@ typedef struct {
     bool timer_fired;         // vom Timer gesetzt, in der Hauptschleife behandelt
     bool replay_pending;      // true = 5s-Pause vor Wiederaufstellen laeuft
     FuriTimer* scroll_timer;  // periodischer Tick fuer die Laufschrift
-    uint16_t scroll_off;      // aktueller Marquee-Versatz (Pixel)
+    uint32_t scroll_off;      // aktueller Marquee-Versatz (1/8 Pixel)
+    bool marquee_active;      // markierte Listenzeile ist zu lang -> Laufschrift-Tick noetig
 
     bool running;
 } App;
@@ -748,7 +754,16 @@ static void scroll_cb(void* ctx) {
     App* app = ctx;
     // Bewusst ohne Mutex: nur Anzeige-Zustand. scroll_off (aligned uint16) sowie screen/opt_scroll
     // sind auf Cortex-M atomar; schlimmstenfalls ein ungenauer Marquee-Frame, kein Crash/OOB.
-    if(app->opt_scroll && (app->screen == ScreenSeries || app->screen == ScreenEpisode)) {
+    bool list_screen = app->screen == ScreenSearch ||
+                       (app->opt_list && !app->preview &&
+                        (app->screen == ScreenSeries || app->screen == ScreenEpisode));
+    if(list_screen) {
+        // Listen: markierte Zeile laeuft durch, aber nur wenn sie zu lang ist.
+        if(app->marquee_active) {
+            app->scroll_off += MARQUEE_STEP;
+            view_port_update(app->view_port);
+        }
+    } else if(app->opt_scroll && (app->screen == ScreenSeries || app->screen == ScreenEpisode)) {
         app->scroll_off += SCROLL_STEP[app->opt_scroll];
         view_port_update(app->view_port);
     }
@@ -1245,6 +1260,57 @@ static void fit_line(Canvas* c, char* s, size_t sz, int w) {
     }
     snprintf(s, sz, "%s", t);
 }
+// Naechstes UTF-8-Zeichen: Laenge in Bytes ab s[i].
+static size_t utf8_len_at(const char* s, size_t i) {
+    size_t n = 1;
+    while(s[i + n] && (((unsigned char)s[i + n]) & 0xC0) == 0x80) n++;
+    return n;
+}
+// Text einer Listenzeile. Ist es die markierte Zeile und zu lang, laeuft der ganze
+// Name als Laufschrift durch ("Name   Name" endlos); sonst wie bisher mit "..".
+static void draw_row_text(Canvas* c, App* app, int x, int y, int w, const char* s, bool sel) {
+    if(!sel || (int)canvas_string_width(c, (char*)s) <= w) {
+        char t[160];
+        snprintf(t, sizeof(t), "%s", s);
+        fit_line(c, t, sizeof(t), w);
+        canvas_draw_str(c, x, y, t);
+        return;
+    }
+    app->marquee_active = true;
+    char loop[330];
+    snprintf(loop, sizeof(loop), "%s" MARQUEE_GAP, s);
+    int period = (int)canvas_string_width(c, loop); // Breite bis zum Neuanfang
+    size_t half = strlen(loop);
+    snprintf(loop + half, sizeof(loop) - half, "%s", s);
+    int px = (int)(app->scroll_off / 8u);
+    int cycle = period + MARQUEE_PAUSE_PX;
+    int t = cycle > 0 ? px % cycle : 0;
+    int shift = t < MARQUEE_PAUSE_PX ? 0 : t - MARQUEE_PAUSE_PX;
+    // Startzeichen: so viele Zeichen ueberspringen, bis ihre Breite den Versatz erreicht.
+    size_t start = 0;
+    char tmp[330];
+    while(loop[start] && start < half) {
+        size_t n = utf8_len_at(loop, start);
+        memcpy(tmp, loop, start + n);
+        tmp[start + n] = 0;
+        if((int)canvas_string_width(c, tmp) > shift) break;
+        start += n;
+    }
+    // Ab dort so viel zeigen, wie in die Zeile passt.
+    size_t len = 0;
+    const char* p = loop + start;
+    while(p[len]) {
+        size_t n = utf8_len_at(p, len);
+        if(len + n >= sizeof(tmp)) break;
+        memcpy(tmp, p, len + n);
+        tmp[len + n] = 0;
+        if((int)canvas_string_width(c, tmp) > w) break;
+        len += n;
+    }
+    memcpy(tmp, p, len);
+    tmp[len] = 0;
+    canvas_draw_str(c, x, y, tmp);
+}
 // V.2: Listenansicht wie in der NFC-App: Kopfzeile = aktueller Ordner, darunter
 // 10 Zeilen, Auswahl invertiert, Unterordner mit "/" am Ende.
 static void draw_list(Canvas* c, App* app, bool eps) {
@@ -1287,13 +1353,12 @@ static void draw_list(Canvas* c, App* app, bool eps) {
         }
         char up[96];
         disp_name(app, nm, up, sizeof(up));
-        fit_line(c, up, sizeof(up), 60);
         int y = y0 + (int)r * rh;
         if(i == idx) {
             canvas_draw_box(c, 0, y, 64, rh);
             canvas_set_color(c, ColorWhite);
         }
-        canvas_draw_str(c, 2, y + 8, up);
+        draw_row_text(c, app, 2, y + 8, 60, up, i == idx);
         canvas_set_color(c, ColorBlack);
     }
     canvas_draw_line(c, 0, 114, 63, 114);
@@ -1324,6 +1389,7 @@ static void draw_callback(Canvas* canvas, void* ctx) {
     App* app = ctx;
     furi_mutex_acquire(app->mutex, FuriWaitForever);
     canvas_clear(canvas);
+    app->marquee_active = false; // draw_row_text setzt es wieder, wenn noetig
 
     if(app->screen == ScreenSearch) {
         draw_results(canvas, app);
@@ -1597,13 +1663,12 @@ static void draw_results(Canvas* c, App* app) {
         char nm[160], up[160];
         snprintf(nm, sizeof(nm), "%s", leaf ? leaf + 1 : base);
         disp_name(app, nm, up, sizeof(up));
-        fit_line(c, up, sizeof(up), 60);
         int y = y0 + (int)r * rh;
         if(i == idx) {
             canvas_draw_box(c, 0, y, 64, rh);
             canvas_set_color(c, ColorWhite);
         }
-        canvas_draw_str(c, 2, y + 8, up);
+        draw_row_text(c, app, 2, y + 8, 60, up, i == idx);
         canvas_set_color(c, ColorBlack);
     }
     canvas_draw_line(c, 0, 114, 63, 114);
@@ -1613,6 +1678,7 @@ static void handle_key(App* app, InputKey key) {
     // Alle Pfeilrichtungen navigieren (orientierungs-robust); Halten = schnell.
     if(app->screen == ScreenSearch) {
         size_t n = app->results.count;
+        app->scroll_off = 0; // neue Auswahl -> Laufschrift von vorne
         if(key == InputKeyUp || key == InputKeyLeft) {
             move_idx(&app->result_idx, n, -1);
         } else if(key == InputKeyDown || key == InputKeyRight) {

@@ -98,7 +98,18 @@ The app alone does **not** fix the playback stops; that needs the firmware patch
 
 - **List view** (default): folders and subfolders are shown like in the Flipper NFC app. *OK* opens a folder. *OK* on an episode shows its picture with the full name, and a second *OK* plays it. *Back* goes up one level.
 - **Search:** press *Left* on the series list. The Flipper keyboard opens. Type part of a name (umlauts as ae/oe/ue) and confirm. All matching episodes from all folders are listed, and *OK* opens one.
+- **Scrolling names:** a name that is too long for the list scrolls through in the selected row (series, folders and search results).
 - **Setup:** hold *Back*. *Ansicht* switches between the list and the old picture-per-entry view.
+
+**Pictures:** the repo contains no Tonie pictures (they belong to Boxine). `tools/tonie_bilder.py` fetches them for your own figures and puts them on your Flipper: it reads which `.nfc` files you have, matches them against the community list [tonies-json](https://github.com/toniebox-reverse-engineering/tonies-json), downloads the pictures, converts them to 64x80 and writes them to `/ext/apps_data/toniekids/icons_p/`. Figures without a match get their initials.
+
+```
+pip install pillow rapidfuzz pyserial
+python tools/tonie_bilder.py              # Flipper on USB (close qFlipper first)
+python tools/tonie_bilder.py --sd E:\     # or: SD card in a card reader
+```
+
+Existing pictures are skipped; `--neu` overwrites them, `--trocken` only shows the matches. Full guide: [docs/BILDER-TOOL.md](docs/BILDER-TOOL.md).
 
 **Changes compared to the original app:** picture area 64x80. Names that don't fit in 2 lines switch to a small 4x6 font (public domain, from the Momentum examples) with up to 5 lines, so the whole title is readable.
 
@@ -158,6 +169,8 @@ The patches are derived from Momentum firmware and are licensed under **GPL-3.0*
 
 - **Liste** (Standard): Ordner und Unterordner wie in der NFC-App. *OK* auf eine Folge zeigt ihr Bild mit ganzem Namen, ein zweites *OK* spielt sie ab. *Zurück* geht eine Ebene hoch.
 - **Suche:** auf der Serienliste *Links* drücken, dann kommt die Tastatur. Einen Teil des Namens tippen (Umlaute als ae/oe/ue). Die Treffer aus allen Ordnern erscheinen als Liste.
+- **Laufschrift:** Ist ein Name in der Liste zu lang, läuft er in der markierten Zeile als Laufschrift durch (Serien, Ordner und Suchtreffer).
+- **Bilder:** `tools/tonie_bilder.py` lädt die Bilder zu deinen Tonies und spielt sie auf den Flipper (USB-Kabel, qFlipper vorher schließen): `pip install pillow rapidfuzz pyserial`, dann `python tools/tonie_bilder.py`. Mit SD-Karte im Kartenleser: `python tools/tonie_bilder.py --sd E:\`. Die Bilder gehören Boxine und liegen deshalb nicht im Repo. Ausführliche Anleitung: [docs/BILDER-TOOL.md](docs/BILDER-TOOL.md).
 - **Setup:** *Zurück* lange drücken. Unter *Ansicht* kannst du zwischen Liste und Bildern wechseln.
 
 **Anleitung:** siehe „How to use“ oben. Patch auf die Momentum-Quellen anwenden, mit `fbt` bauen und das Update-Paket auf den Flipper spielen.

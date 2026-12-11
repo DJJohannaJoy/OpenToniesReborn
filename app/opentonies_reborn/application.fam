@@ -9,5 +9,5 @@ App(
     fap_description="OpenToniesReborn: Tonie-Auswahl mit Bildern, emuliert die Figur fuer die Toniebox. Basiert auf OpenTonies von ElektroGandhi (MIT).",
     fap_author="Johanna Joy & Ada, based on ElektroGandhi",
     fap_weburl="https://github.com/DJJohannaJoy/OpenToniesReborn",
-    fap_version="2.0",
+    fap_version="2.1",
 )
