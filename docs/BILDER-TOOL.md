@@ -6,10 +6,10 @@ Im Repo liegen **keine Tonie-Bilder**. Die Bilder gehören Boxine (tonies®) und
 
 ## Einfachster Weg (Windows, Doppelklick)
 
-1. **Python installieren** (einmalig): <https://www.python.org/downloads/>. Beim Installieren unbedingt **„Add Python to PATH“** anhaken.
-2. **Dieses Repo herunterladen:** oben auf GitHub der grüne Knopf **Code**, dann **Download ZIP**. Die ZIP-Datei entpacken.
+1. **Python installieren** (einmalig): <https://www.python.org/downloads/>, gelben Knopf „Download Python“ klicken, die Datei starten und durchklicken.
+2. **Dieses Repo herunterladen:** <https://github.com/DJJohannaJoy/OpenToniesReborn/archive/refs/heads/main.zip>. Die Datei `OpenToniesReborn-main.zip` landet in deinem Ordner **Downloads**. Rechtsklick darauf, **Alle extrahieren**, **Extrahieren**.
 3. **Flipper per USB-Kabel** an den PC stecken. **qFlipper und Flipper Lab schließen.**
-4. Im entpackten Ordner `tools` die Datei **`START_Windows.bat`** doppelklicken.
+4. Im neuen Ordner **`OpenToniesReborn-main`** den Ordner **`tools`** öffnen und **`START_Windows.bat`** doppelklicken. Der Pfad ist also `Downloads\OpenToniesReborn-main\OpenToniesReborn-main\tools\START_Windows.bat` (der Ordnername kommt beim Entpacken oft doppelt vor).
 
 Das Skript installiert die nötigen Python-Pakete, spielt die App auf den Flipper (`/ext/apps/NFC/`) und lädt dann die Bilder zu deinen Tonies. Am Ende steht „FERTIG“. Danach die App auf dem Flipper neu starten.
 
@@ -109,7 +109,7 @@ Tipp: Erst mit `--trocken` schauen, was gefunden wird. In der Ausgabe heißt `OK
 
 ## English
 
-**Easiest way (Windows):** install Python from <https://www.python.org/downloads/> (tick "Add Python to PATH"), download this repo (green **Code** button, **Download ZIP**) and unzip it, plug in the Flipper via USB, close qFlipper, then double-click **`tools/START_Windows.bat`**. It installs the app and the pictures. Restart the app afterwards.
+**Easiest way (Windows):** install Python from <https://www.python.org/downloads/>, download <https://github.com/DJJohannaJoy/OpenToniesReborn/archive/refs/heads/main.zip> and unzip it (right-click, **Extract All**), plug in the Flipper via USB, close qFlipper, then open the folder `OpenToniesReborn-main`, then `tools`, and double-click **`START_Windows.bat`**. It installs the app and the pictures. Restart the app afterwards.
 
 The repo ships **no Tonie pictures** (they belong to Boxine). `tools/tonie_bilder.py` runs on your **PC** and:
 
