@@ -84,18 +84,19 @@ static const char* const SCROLL_NAME[] =
 #define MARQUEE_STEP     26
 #define MARQUEE_PAUSE_PX 20
 #define MARQUEE_GAP      "   "
-#define SETTINGS_COUNT 12
+#define SETTINGS_COUNT 13
 static const char* const SETTING_LABEL[] = {"Schrift",    "Bilder",      "LED",
                                             "LED-Farbe",  "Helligkeit",  "Auto-Timer",
                                             "Puffer",     "Aktion",      "Ansicht",
-                                            "Log",        "Bluetooth", "Signal"};
+                                            "Protokoll",  "Bluetooth",   "Signal",
+                                            "Speicherort"};
 
 // 13x13 Stern (Favoriten-Marker), XBM LSB-first
 static const uint8_t star_bits[] = {
     0x40, 0x00, 0x60, 0x00, 0xe0, 0x00, 0xf0, 0x00, 0xff, 0x0f, 0xfc, 0x03, 0xf8,
     0x01, 0xf8, 0x01, 0xf8, 0x01, 0xbc, 0x03, 0x0c, 0x03, 0x04, 0x02, 0x00, 0x00};
 
-typedef enum { ScreenSeries, ScreenEpisode, ScreenPlay, ScreenSettings, ScreenSearch } Screen;
+typedef enum { ScreenSeries, ScreenEpisode, ScreenPlay, ScreenSettings, ScreenSearch, ScreenInfo } Screen;
 
 typedef struct {
     char** items;
@@ -137,6 +138,7 @@ typedef struct {
     NfcListener* listener;
     OtrEngine* engine; // eigene Emulation mit eingebauten Fixes (3.0)
     bool emulating;
+    bool stopping; // Stopp laeuft (Protokoll wird gespeichert) -> Hinweis zeigen
 
     // Einstellungen (versteckte Setup-Seite, langes Zurueck auf der Serien-/Episoden-Ebene)
     bool opt_uppercase;     // Namen in GROSSBUCHSTABEN
@@ -517,7 +519,7 @@ static void load_settings(App* app) {
     app->opt_timer_action = false;// Aktion: Aus
     app->opt_scroll = 0;          // Laufschrift aus
     app->opt_list = true;         // V.2: Listenansicht
-    app->opt_log = false;         // Log aus
+    app->opt_log = true;          // Protokolle an
     // Default AUS: die App soll sich ohne Zutun genau wie bisher verhalten. Wer die
     // Handy-Bibliothek will, schaltet Bluetooth einmal im Setup an - das haelt.
     app->opt_ble = false;
@@ -538,7 +540,7 @@ static void load_settings(App* app) {
             (uint8_t)((unsigned)cfg_int(buf, "puffer_idx=", PUFFER_DEFAULT) % PUFFER_COUNT);
         app->opt_timer_action = cfg_int(buf, "timer_action=", 0) != 0;
         app->opt_scroll = (uint8_t)((unsigned)cfg_int(buf, "scroll=", 0) % SCROLL_COUNT);
-        app->opt_log = cfg_int(buf, "log=", 0) != 0;
+        app->opt_log = cfg_int(buf, "proto=", 1) != 0;
         app->opt_list = cfg_int(buf, "list=", 1) != 0;
         app->opt_exact = cfg_int(buf, "exact=", 1) != 0;
         app->opt_ble = cfg_int(buf, "ble=", 0) != 0;
@@ -554,11 +556,11 @@ static void save_settings(App* app) {
         int m = snprintf(
             line, sizeof(line),
             "uppercase=%d\nhide_images=%d\nled_on=%d\nled_color=%d\nled_bright=%d\n"
-            "timer_idx=%d\npuffer_idx=%d\ntimer_action=%d\nscroll=%d\nlog=%d\nble=%d\nlist=%d\nexact=%d\n",
+            "timer_idx=%d\npuffer_idx=%d\ntimer_action=%d\nscroll=%d\nlog=%d\nble=%d\nlist=%d\nexact=%d\nproto=%d\n",
             app->opt_uppercase ? 1 : 0, app->opt_hide_images ? 1 : 0, app->opt_led_on ? 1 : 0,
             app->opt_led_color, app->opt_led_bright, app->opt_timer_idx, app->opt_puffer_idx,
-            app->opt_timer_action ? 1 : 0, app->opt_scroll, app->opt_log ? 1 : 0,
-            app->opt_ble ? 1 : 0, app->opt_list ? 1 : 0, app->opt_exact ? 1 : 0);
+            app->opt_timer_action ? 1 : 0, app->opt_scroll, 0,
+            app->opt_ble ? 1 : 0, app->opt_list ? 1 : 0, app->opt_exact ? 1 : 0, app->opt_log ? 1 : 0);
         if(m > 0) storage_file_write(f, line, (size_t)m);
     }
     storage_file_close(f);
@@ -795,7 +797,7 @@ static void listener_disarm(App* app) {
     if(app->engine) {
         otr_engine_stop(app->engine);
         app->engine = NULL;
-        write_box_log(app);
+        if(app->opt_log) write_box_log(app);
     }
     if(app->listener) {
         nfc_listener_stop(app->listener);
@@ -1351,6 +1353,7 @@ static void setting_value(App* app, int i, char* out, size_t n) {
             snprintf(out, n, "%s", app->ble_on ? "wartet" : "startet");
         break;
     case 11: snprintf(out, n, "%s", app->opt_exact ? "GENAU" : "NORMAL"); break;
+    case 12: snprintf(out, n, "OK: zeigen"); break;
     default: out[0] = 0; break;
     }
 }
@@ -1439,7 +1442,9 @@ static void draw_list(Canvas* c, App* app, bool eps) {
     else if(eps)
         snprintf(hb, sizeof(hb), "%s", app->series.items[app->series_idx]);
     else
-        snprintf(hb, sizeof(hb), "Toniebox Figuren");
+        snprintf(
+            hb, sizeof(hb), "Tonies %u/%u", (unsigned)(app->series_idx + 1),
+            (unsigned)app->series.count);
     fit_line(c, hb, sizeof(hb), 62);
     canvas_draw_str(c, 1, 8, hb);
     canvas_draw_line(c, 0, 10, 63, 10);
@@ -1479,9 +1484,31 @@ static void draw_list(Canvas* c, App* app, bool eps) {
     }
     canvas_draw_line(c, 0, 114, 63, 114);
 }
+// Menuepunkt "Speicherort": wo liegen die Protokolle? (kleine Schrift, max. 16 Zeichen)
+static void draw_info(Canvas* c, App* app) {
+    canvas_set_font(c, FontSecondary);
+    canvas_draw_str_aligned(
+        c, 32, 9, AlignCenter, AlignBottom, app->opt_log ? "Protokoll AN" : "Protokoll AUS");
+    canvas_draw_line(c, 0, 12, 63, 12);
+    canvas_set_custom_u8g2_font(c, font_small_4x6);
+    canvas_draw_str(c, 0, 22, "Ordner / Folder:");
+    canvas_draw_str(c, 0, 31, "SD-Card/");
+    canvas_draw_str(c, 0, 39, "apps_data/");
+    canvas_draw_str(c, 0, 47, "toniekids/");
+    canvas_draw_line(c, 0, 51, 63, 51);
+    canvas_draw_str(c, 0, 61, "box-log.txt");
+    canvas_draw_str(c, 0, 69, " letzte Musik");
+    canvas_draw_str(c, 0, 77, " last playback");
+    canvas_draw_str(c, 0, 88, "log.txt");
+    canvas_draw_str(c, 0, 96, " App-Ablauf");
+    canvas_draw_str(c, 0, 104, " app events");
+    canvas_draw_line(c, 0, 108, 63, 108);
+    canvas_draw_str(c, 0, 120, "Zurueck / Back");
+    canvas_set_font(c, FontSecondary);
+}
 static void draw_settings(Canvas* canvas, App* app) {
     canvas_set_font(canvas, FontPrimary);
-    canvas_draw_str_aligned(canvas, 32, 6, AlignCenter, AlignTop, "SETUP");
+    canvas_draw_str_aligned(canvas, 32, 6, AlignCenter, AlignTop, "MENUE");
     canvas_draw_line(canvas, 0, 18, 63, 18);
     canvas_set_font(canvas, FontSecondary);
     const int visible = 3;
@@ -1542,6 +1569,11 @@ static void draw_callback(Canvas* canvas, void* ctx) {
         furi_mutex_release(app->mutex);
         return;
     }
+    if(app->screen == ScreenInfo) {
+        draw_info(canvas, app);
+        furi_mutex_release(app->mutex);
+        return;
+    }
     if(app->screen == ScreenSettings) {
         draw_settings(canvas, app);
         furi_mutex_release(app->mutex);
@@ -1581,8 +1613,13 @@ static void draw_callback(Canvas* canvas, void* ctx) {
         canvas_set_font(canvas, FontSecondary);
         char cnt[16];
         snprintf(cnt, sizeof(cnt), "%u/%u", (unsigned)(app->series_idx + 1), (unsigned)app->series.count);
-        canvas_draw_str_aligned(canvas, 63, 127, AlignRight, AlignBottom, cnt);
-        canvas_draw_str(canvas, 1, 127, "<Suche");
+        if(app->opt_list) {
+            canvas_draw_str(canvas, 1, 127, "<Suche");
+            canvas_draw_str_aligned(canvas, 63, 127, AlignRight, AlignBottom, "Menue>");
+        } else {
+            canvas_draw_str_aligned(canvas, 63, 127, AlignRight, AlignBottom, cnt);
+            canvas_draw_str(canvas, 1, 127, "<Suche");
+        }
     } else if(app->screen == ScreenEpisode) {
         if(app->episodes.count) {
             char base[80];
@@ -1622,9 +1659,10 @@ static void draw_callback(Canvas* canvas, void* ctx) {
     } else { // ScreenPlay
         if(!app->opt_hide_images) draw_image(app, canvas);
         canvas_set_font(canvas, FontPrimary);
-        canvas_draw_str_aligned(canvas, 32, 112, AlignCenter, AlignBottom, "SPIELT!");
+        canvas_draw_str_aligned(canvas, 32, 112, AlignCenter, AlignBottom, app->stopping ? "MOMENT" : "SPIELT!");
         canvas_set_font(canvas, FontSecondary);
-        canvas_draw_str_aligned(canvas, 32, 126, AlignCenter, AlignBottom, "Zurueck: Stop");
+        canvas_draw_str_aligned(canvas, 32, 126, AlignCenter, AlignBottom,
+            app->stopping ? "speichere..." : "Zurueck: Stop");
     }
     draw_ble_badge(canvas, app);
     furi_mutex_release(app->mutex);
@@ -1842,6 +1880,11 @@ static void handle_key(App* app, InputKey key) {
     }
     if(app->screen == ScreenSeries) {
         size_t n = app->series.count;
+        if(key == InputKeyRight && (app->opt_list || !n)) { // rechts = Menue
+            app->settings_idx = 0;
+            app->screen = ScreenSettings;
+            return;
+        }
         switch(key) {
         case InputKeyUp:
         case InputKeyLeft:
@@ -1942,6 +1985,8 @@ static void handle_key(App* app, InputKey key) {
             app->screen = ScreenEpisode;
             reload_icon(app);
         }
+    } else if(app->screen == ScreenInfo) {
+        if(key == InputKeyBack || key == InputKeyOk) app->screen = ScreenSettings;
     } else if(app->screen == ScreenSettings) {
         switch(key) {
         case InputKeyUp:
@@ -1972,6 +2017,7 @@ static void handle_key(App* app, InputKey key) {
             // darf deshalb nicht unter dem Zeichen-Mutex laufen.
             case 10: app->opt_ble = !app->opt_ble; break;
             case 11: app->opt_exact = !app->opt_exact; break;
+            case 12: app->screen = ScreenInfo; break;
             default: break;
             }
             save_settings(app);
@@ -2118,8 +2164,16 @@ int32_t toniekids_app(void* p) {
                 }
                 view_port_update(app->view_port);
             } else if(event.type == InputTypeShort || (event.type == InputTypeRepeat && nav)) {
+                if(app->screen == ScreenPlay &&
+                   (event.key == InputKeyBack || event.key == InputKeyOk)) {
+                    // Das Stoppen kann dauern: erst den Hinweis zeichnen lassen.
+                    app->stopping = true;
+                    view_port_update(app->view_port);
+                    furi_delay_ms(80);
+                }
                 furi_mutex_acquire(app->mutex, FuriWaitForever);
                 handle_key(app, event.key);
+                app->stopping = false;
                 furi_mutex_release(app->mutex);
                 view_port_update(app->view_port);
             } else if(event.type == InputTypeLong && event.key == InputKeyOk) {
