@@ -1,181 +1,123 @@
 # OpenToniesReborn
 
-## Flipper Zero + Toniebox 2: emulated Tonie stops playing after seconds/minutes (fixed)
+**Play your own Tonies on a Toniebox 2 with a Flipper Zero. One app, no custom firmware build needed.**
 
-*Unofficial continuation of [OpenTonies](https://github.com/ElektroGandhi/OpenToniesFlipperZero) by ElektroGandhi. Not affiliated with the original author.*
+*Deutsch: [siehe unten](#deutsch).*
 
-**Symptom:** A Tonie emulated on a Flipper Zero (NFC-V / ISO 15693 / NXP SLIX-L, e.g. with the OpenTonies app on Momentum firmware) starts playing on a **Toniebox 2**, but the audio **stops after a few seconds to a few minutes**. The Flipper still shows "playing" and keeps running normally.
+![Tonie list, clear message when no files are found, log folder](docs/screens.png)
 
-**Strange clue:** It runs stable (tested 56 min) as long as the Flipper is connected to a PC over USB **and a CLI command is running** (`log debug`, `log error`, `input dump`). On battery, on a power bank, with only the CLI prompt open, or with log level changes done from inside the app, it still breaks.
+## Why this app?
 
-**Root cause:** The Toniebox polls the tag about every 67 ms during playback. Each poll sends a fixed sequence, and one frame in it, RESET TO READY, sometimes gets lost on the Flipper. The emulated tag then stays in the ISO 15693 *Quiet* state forever, and the box decides the Tonie was removed.
+- **Playback keeps going.** On a Toniebox 2, emulated Tonies often stop after seconds or minutes. We measured why ([full story](docs/HOW-WE-FOUND-IT.md)) and fixed it.
+- **No special firmware.** Since version 3.0 all fixes are inside the app. It runs on the normal Momentum release `mntm-012`.
+- **Made for picking a Tonie, not a file.** Pictures, series folders, favorites, search and big text.
+- **Sets itself up.** It creates its folder, sorts loose Tonie files and copies in Tonies you saved with the normal NFC app. Your originals stay where they are.
+- **Tells you what is wrong.** If no Tonies are found, it says so and shows where the files belong.
+- **Logs you can share.** After each playback, a small file shows what the box asked and what was answered. No UID and no Tonie names in it.
+- **Auto timer**, so the Flipper does not emulate all night, and optional LED.
+- **Free and open source**, including every measurement and test.
 
-**Fix:** a small change in the firmware's ISO 15693 listener (`patches/0001-…patch`). The emulated tag now recovers from Quiet when the box's RESET TO READY was lost.
+## Install
 
-> Deutsch: siehe [unten](#deutsch).
+You need a Flipper Zero with an SD card and [Momentum firmware](https://momentum-fw.dev) `mntm-012`.
 
----
+1. Download [`opentonies_reborn.fap`](https://github.com/DJJohannaJoy/OpenToniesReborn/raw/main/app/prebuilt/opentonies_reborn.fap).
+2. Copy it to `apps/NFC/` on the SD card, for example with qFlipper. Replace the old version if there is one.
+3. On the Flipper, open **Apps → NFC → OpenToniesReborn**.
 
-## The presence loop of the Toniebox 2
-
-Below is what the box sends during playback, recorded on the Flipper with microsecond timestamps by the tracer in `patches/diagnostics/`.
-
-| # | Box sends | Bytes | Expected tag behaviour |
-|---|---|---|---|
-| 1 | INVENTORY | `26 01 …` | answer with UID |
-| 2 | STAY QUIET (addressed) | `22 02 <UID>` | go to *Quiet*, no answer |
-| 3 | GET RANDOM ×2 (NXP custom) | `02 B2 04` | answer random number |
-| 4 | SET PASSWORD (NXP custom) | `02 B3 04 …` | answer OK |
-| 5 | RESET TO READY | `02 26` | answer, go back to *Ready* |
-
-After step 5 the loop starts again with step 1.
-
-See `docs/traces/working-presence-loop.txt`.
-
-## What goes wrong
-
-Right after the Flipper sends a response, its receiver sometimes picks up a junk frame for about 280 µs. The trace shows this as `PARSE_FAIL` or an empty RX. When that junk lands at the moment the box sends **RESET TO READY** (step 5), the reset is lost. The emulated tag stays in *Quiet*.
-
-From then on, stock firmware **ignores every INVENTORY**, because a Quiet tag must not answer inventory. The box keeps trying GET RANDOM and SET PASSWORD, the reset gets lost again, and after a few seconds the box gives up. The music stops. See `docs/traces/stuck-in-quiet.txt`, where INVENTORY is received and no TX follows.
-
-Whether the junk frame collides with the reset depends on a few microseconds of CPU timing. A running USB CLI command shifts that timing, which is why it "fixed" the problem in some setups and not in others.
-
-Response latency was **not** the problem: 99.99 % of the ~121,000 responses went out in under 250 µs, the maximum was 358 µs, and there were zero TX errors.
-
-## The fix
-
-The patch is against `lib/nfc/protocols/iso15693_3/` and has about 15 lines.
-
-- A new flag `quiet_custom_seen` is set when a custom command (≥ 0xA0) arrives while the tag is in Quiet.
-- When an INVENTORY arrives while the tag is Quiet **and** that flag is set, the box has already done its unlock sequence (steps 3–4) and is polling again. Its RESET TO READY was lost, so the tag goes back to Ready and answers.
-- In the normal loop the RESET always comes before the next INVENTORY, so normal behaviour does not change.
-
-## Status / test results
-
-| Setup | Before | With fix |
-|---|---|---|
-| Flipper on battery, no cable | stops after seconds to ~18 min | **first run: > 15 min, still playing** (more runs pending) |
-| USB + `log debug` / `input dump` | stable | (not needed anymore) |
-
-This README will be updated with longer test runs.
-
-## Quick install (ready-made firmware, no building)
-
-`firmware/f7-update-opentonies-v2/` is the finished update package that runs on our Flipper: Momentum `664695c6` + the fix + the diagnostic tracer (`patches/diagnostics/`). The tracer only writes a small log to `/ext/nfc_trace/` when an emulation ends; it does not change behaviour.
-
-1. Copy the folder `firmware/f7-update-opentonies-v2/` to `/ext/update/` on the SD card (qFlipper file manager or card reader).
-2. On the Flipper, go to the home screen (close all apps). Then open *Archive/Browser → update → f7-update-opentonies-v2 → update.fuf → Run in App*, or in the CLI: `update install /ext/update/f7-update-opentonies-v2/update.fuf`.
-3. Copy `app/prebuilt/opentonies_reborn.fap` to `/ext/apps/NFC/`.
-
-`firmware.dfu` MD5: `600fe9655feeb9216b9059028393270f`. To go back, install any official Momentum update package the same way.
-
-> Deutsch: Ordner `firmware/f7-update-opentonies-v2/` nach `/ext/update/` kopieren, auf dem Flipper alle Apps schließen und `update.fuf` starten. Danach `app/prebuilt/opentonies_reborn.fap` nach `/ext/apps/NFC/`. Fertig, ohne selbst zu bauen.
-
-## How to use (build it yourself)
-
-1. Get the Momentum firmware source. The fix was developed on Momentum `mntm-dev` with the NFC-V timing PR (commit `664695c6`, "Fix NFC-V timing setting and inventory state" by OndrejMiko). That base already fixes an earlier NFC-V timing/inventory problem.
-2. Apply the patch and build the update package:
-   ```bash
-   git apply patches/0001-nfc-iso15693-recover-from-lost-reset-to-ready.patch
-   ./fbt COMPACT=1 DEBUG=0 updater_package
-   ```
-3. Copy `dist/f7-C/f7-update-*/` to `/ext/update/` on the Flipper and install it from the file browser, or run `update install /ext/update/<dir>/update.fuf` in the CLI.
-4. Emulate your Tonie as before.
-
-The fix lives in the generic ISO 15693 listener, so it should also help other readers that use STAY QUIET / RESET TO READY polling.
-
-## The app: OpenToniesReborn
-
-`app/opentonies_reborn/` is the OpenTonies Flipper app by ElektroGandhi, renamed to **OpenToniesReborn** (MIT, original copyright kept, see `app/opentonies_reborn/LICENSE`). It appears on the Flipper under *Apps → NFC → OpenToniesReborn* and installs next to the original app.
-
-- It uses the same data folder `/ext/apps_data/toniekids/` as the original, so your favorites, settings and images keep working.
-- Put your Tonie files in `/ext/nfc/Toniebox Figuren/<Series>/<Episode>.nfc`. This is the same folder layout as the community collection [nortakales/flipper-zero-tonies](https://github.com/nortakales/flipper-zero-tonies) (German set: [German/README.md](https://github.com/nortakales/flipper-zero-tonies/blob/master/German/README.md)), so names and pictures line up. Use only files of figures **you own**.
-- `app/prebuilt/opentonies_reborn.fap` is built for Momentum (API 87.1, base `664695c6`). Copy it to `/ext/apps/NFC/`. For other firmware versions, build it yourself: copy `app/opentonies_reborn/` to `applications_user/` and run `./fbt fap_opentonies_reborn`.
-
-The app alone does **not** fix the playback stops; that needs the firmware patch above.
-
-**Using the app:**
-
-- **List view** (default): folders and subfolders are shown like in the Flipper NFC app. *OK* opens a folder. *OK* on an episode shows its picture with the full name, and a second *OK* plays it. *Back* goes up one level.
-- **Search:** press *Left* on the series list. The Flipper keyboard opens. Type part of a name (umlauts as ae/oe/ue) and confirm. All matching episodes from all folders are listed, and *OK* opens one.
-- **Scrolling names:** a name that is too long for the list scrolls through in the selected row (series, folders and search results).
-- **Setup:** hold *Back*. *Ansicht* switches between the list and the old picture-per-entry view.
-
-**Pictures:** the repo contains no Tonie pictures (they belong to Boxine). **Easiest on Windows:** plug in the Flipper via USB, close qFlipper and double-click `tools/START_Windows.bat` (needs Python). It installs the app and the pictures. `tools/tonie_bilder.py` fetches them for your own figures and puts them on your Flipper: it reads which `.nfc` files you have, matches them against the community list [tonies-json](https://github.com/toniebox-reverse-engineering/tonies-json), downloads the pictures, converts them to 64x80 and writes them to `/ext/apps_data/toniekids/icons_p/`. Figures without a match get their initials.
+**Your Tonie files** go here (use only figures you own):
 
 ```
-pip install pillow rapidfuzz pyserial
-python tools/tonie_bilder.py              # Flipper on USB (close qFlipper first)
-python tools/tonie_bilder.py --sd E:\     # or: SD card in a card reader
+SD card/nfc/Toniebox Figuren/<Series>/<Name>.nfc
 ```
 
-Existing pictures are skipped; `--neu` overwrites them, `--trocken` only shows the matches. Full guide: [docs/BILDER-TOOL.md](docs/BILDER-TOOL.md).
+Example: `nfc/Toniebox Figuren/Paw Patrol/Chase.nfc`. The app creates `Toniebox Figuren` for you.
 
-**Changes compared to the original app:** picture area 64x80. Names that don't fit in 2 lines switch to a small 4x6 font (public domain, from the Momentum examples) with up to 5 lines, so the whole title is readable.
+**Pictures (optional):** on Windows, double-click `tools/START_Windows.bat`. It installs the app and loads the pictures for your Tonies. Details: [docs/BILDER-TOOL.md](docs/BILDER-TOOL.md).
 
-**Pictures:** no pictures are shipped. `tools/` builds them on your own PC for the Tonies on **your** Flipper:
+## Use
 
-1. Save the file list from the Flipper (`storage.py list "/ext/nfc/Toniebox Figuren"`, `.nfc` lines only) as `<work>/flipper_nfc.txt`, and download [tonies.json](https://github.com/toniebox-reverse-engineering/tonies-json) to `<work>/dl/tonies.json`.
-2. Run `python tools/match_images.py <work>` and then `python tools/gen_icons.py <work>`. You need `pillow` and `rapidfuzz`.
-3. Copy `<work>/out/icons_p` to `/ext/apps_data/toniekids/icons_p` on the Flipper.
+| Button | In the Tonie list |
+|---|---|
+| Up / Down | choose |
+| OK | open the series, then the Tonie, then play |
+| Left | search |
+| Right | menu |
+| Hold OK | favorite |
+| Back | go back, or stop playback |
 
-Unmatched episodes get the series picture or the series initials.
+Start a Tonie, then lay the Flipper flat on the box.
 
-## Diagnostics (for your own debugging)
+**Menu → Signal** is the first entry. `EXACT` is the default and you normally do not have to change it. If playback does not start, try `NORMAL` and please tell us which one worked.
 
-`patches/diagnostics/ottrace-nfc-v-tracer.patch` is a measurement build. It records every RX, TX, callback duration, parse failure and the RX→TX latency histogram into RAM. When emulation stops, it writes them to `/ext/nfc_trace/trace-<tick>.txt`. It contains the fix plus `INV_IGNORED` and `QUIET_RECOV` events, so you can see how often the recovery kicks in.
+## Status and known problems
 
-## What we tried before (so you don't have to)
+We would rather tell you what is not proven yet.
 
-**📖 The full story:** [docs/HOW-WE-FOUND-IT.md](docs/HOW-WE-FOUND-IT.md) covers every test and how `log debug` / `log error` / `input dump` / `log none` / Ctrl+C led us to a timing problem, plus the measurement firmware that dumps a µs trace to the SD card and what the traces showed. Short version:
+| Topic | Status |
+|---|---|
+| Playback stops after seconds or minutes | **Fixed.** Tested on a Toniebox 2 (`ALY-SX-VXX - 1.6.28`) with unmodified Momentum `mntm-012` |
+| Playback does not start at all on some boxes | **Fix included, not yet confirmed on such a box.** Our own boxes never had this problem. See [#274](https://github.com/nortakales/flipper-zero-tonies/issues/274). Please test! |
+| Other firmware (official, Unleashed, RogueMaster) | Not tested. The ready-made file is built for Momentum API 87.1. For others you have to build it yourself |
+| Toniebox 1 | Not tested with 3.0 |
+| Tonies in other subfolders of `nfc/` | Not found automatically. Move them to `nfc/Toniebox Figuren/<Series>/` |
+| Back takes up to 10 seconds during playback | Only with our **old** measurement firmware, which writes a long log. Install the normal Momentum release |
+| Bluetooth phone remote | Experimental, off by default |
+| Picture tool guide | Mostly in German |
 
-- Patched NFC firmware (signal reader and timing tweaks): no improvement, and one full freeze.
-- Setting the log level to debug from inside the app (OpenTonies diagnostic builds 1.1–1.4): still breaks, sometimes sooner.
-- Power bank or battery instead of a PC: breaks. USB power alone is not the factor.
-- Momentum setting "NFC-V Timing" Fast vs Compat: both break.
-- Sleep: apps keep the Flipper awake while they run, so sleep is not the factor.
-- Only a USB CLI command *running* kept it alive. That led to measuring the protocol itself instead of guessing.
+**Something does not work?** Open an [issue](https://github.com/DJJohannaJoy/OpenToniesReborn/issues) and add:
 
-## Credits / License
+- your Toniebox version and the country you bought it in
+- your Flipper firmware version
+- the file `SD card/apps_data/toniekids/box-log.txt` (written when you stop playback, **Menu → Logs** must be ON)
 
-- Momentum Firmware (GPL-3.0) and the NFC-V timing work by OndrejMiko.
-- OpenTonies Flipper app by ElektroGandhi (MIT).
-- Prior work on SLIX-L/Tonies on the Flipper: [nortakales/flipper-zero-tonies](https://github.com/nortakales/flipper-zero-tonies), research: [toniebox-reverse-engineering](https://github.com/toniebox-reverse-engineering).
-- Found and fixed by **Johanna Joy** together with **Ada** (Claude, Anthropic): Johanna ran every test on the real box and spotted the details, Ada read the firmware and built the tracer and the fix. Openly vibe-coded.
+## What was wrong?
 
-The patches are derived from Momentum firmware and are licensed under **GPL-3.0** (see `LICENSE`). The app in `app/` stays under its original **MIT** license (see `app/opentonies_reborn/LICENSE`).
+Three separate problems in how the Flipper firmware answers a Toniebox 2:
+
+1. **Playback stops.** The box sends "be quiet", then "wake up" about every 67 ms. The "wake up" sometimes gets lost, and the emulated tag stays silent forever. The app now wakes up by itself when the box asks again.
+2. **Playback does not start.** Some boxes say "be quiet" first and then ask this tag for its data. A real tag still answers. The firmware checks that condition the wrong way round and stays silent. In one user's logs the box asked almost 500 times without an answer.
+3. **Inexact signal timing.** Rounding errors shift long answers by up to 1.2 µs. The app creates the signal itself, with less than 0.02 µs error in our simulation. Whether a box really needs this is still open, so you can switch it off.
+
+Technical details and firmware patches: [docs/FIRMWARE-PATCH.md](docs/FIRMWARE-PATCH.md) and [`patches/`](patches).
+
+## Build it yourself
+
+Copy `app/opentonies_reborn/` to `applications_user/` in the Momentum source and run:
+
+```bash
+./fbt fap_opentonies_reborn
+```
+
+## Credits and license
+
+- Found, tested and built by **Johanna Joy** together with **Ada** (Claude, Anthropic). Openly vibe-coded.
+- Based on [OpenTonies](https://github.com/ElektroGandhi/OpenToniesFlipperZero) by ElektroGandhi (MIT). Unofficial continuation, not affiliated.
+- `app/opentonies_reborn/engine/` is based on Momentum firmware and uses sources prepared by [kamilio/flipper-zero-tonies-emulator](https://github.com/kamilio/flipper-zero-tonies-emulator), who had the idea of putting the listener into an app (GPL-3.0).
+- Thanks to **hunt4642** for the log files and **oddo93** for pointing at the signal timing.
+
+The original app code is MIT (see `app/opentonies_reborn/LICENSE`). The engine and the patches are GPL-3.0, so the finished app as a whole is distributed under **GPL-3.0** (see `LICENSE`).
 
 ## Legal
 
-- This repository contains **no Tonie dumps, no audio, no keys and no product images**. It only contains a firmware patch, a diagnostic patch, trace excerpts (protocol bytes, no UIDs) and documentation.
-- Use it **only with figures you own** and within the laws that apply to you.
-- "Tonie" and "Toniebox" are trademarks of Boxine GmbH. This project is not affiliated with or endorsed by Boxine.
+This repository contains no Tonie dumps, no audio and no product pictures. Use it only with figures you own and within the laws that apply to you. "Tonie" and "Toniebox" are trademarks of Boxine GmbH. This project is not affiliated with or endorsed by Boxine.
 
 ---
 
 ## Deutsch
 
-**Problem:** Ein mit dem Flipper Zero emulierter Tonie (OpenTonies, Momentum) startet auf der Toniebox 2. Nach Sekunden bis Minuten **stoppt der Ton**, der Flipper zeigt aber weiter „Spielt“. Stabil lief es nur am PC mit laufendem CLI-Befehl wie `log debug`.
+**Eigene Tonies mit dem Flipper Zero auf der Toniebox 2 abspielen. Eine App, keine Spezial-Firmware.**
 
-**Ursache:** Während der Wiedergabe prüft die Box etwa alle 67 ms, ob der Tonie noch da ist. Sie schickt dabei zuerst „sei still“ (STAY QUIET), dann Passwort-Befehle und zuletzt „wach wieder auf“ (RESET TO READY). Direkt nach jeder eigenen Antwort fängt der Flipper kurz Störsignale auf. Fällt das genau auf das „wach wieder auf“, geht es verloren. Der emulierte Tonie bleibt dann für immer still, und die Box stoppt den Ton.
+**Vorteile:** Die Musik läuft durch statt nach Minuten abzubrechen. Alle Korrekturen stecken in der App, das normale Momentum `mntm-012` reicht. Auswahl mit Bildern, Serien, Favoriten und Suche. Die App legt ihren Ordner selbst an, sortiert lose Dateien ein und sagt, wenn etwas fehlt.
 
-**Wie wir es gefunden haben:** Am PC lief es stabil, solange in der Flipper-Lab-Konsole `log debug`, `log error` oder `input dump` lief. Nach Strg+C hing es nach Sekunden. Damit war klar: Es ist ein Timing-Problem. Eine Mess-Firmware hat jedes NFC-Paket mit µs-Zeitstempel aufgezeichnet und beim Stopp auf die SD-Karte geschrieben. Darin war das verlorene „wach wieder auf“ zu sehen. Die ganze Geschichte mit allen Tests: [docs/HOW-WE-FOUND-IT.md](docs/HOW-WE-FOUND-IT.md).
+**Installieren:**
 
-**Lösung:** Der Patch in `patches/` sorgt dafür, dass der Tonie selbst wieder aufwacht, wenn die Box nach den Passwort-Befehlen erneut nach ihm fragt. Im normalen Ablauf ändert sich nichts.
+1. [`opentonies_reborn.fap`](https://github.com/DJJohannaJoy/OpenToniesReborn/raw/main/app/prebuilt/opentonies_reborn.fap) herunterladen.
+2. Auf der SD-Karte nach `apps/NFC/` kopieren.
+3. Auf dem Flipper **Apps → NFC → OpenToniesReborn** öffnen.
 
-**App:** In `app/` liegt die App **OpenToniesReborn**, eine umbenannte Version der OpenTonies-App von ElektroGandhi (MIT). Auf dem Flipper findest du sie unter *Apps → NFC → OpenToniesReborn*. Sie nutzt denselben Datenordner wie das Original, deine Favoriten und Bilder bleiben also erhalten. Die Tonie-Dateien gehören nach `/ext/nfc/Toniebox Figuren/<Serie>/<Folge>.nfc`. Das ist dieselbe Ordnerstruktur wie in der Community-Sammlung [nortakales/flipper-zero-tonies](https://github.com/nortakales/flipper-zero-tonies) (deutsche Liste: [German/README.md](https://github.com/nortakales/flipper-zero-tonies/blob/master/German/README.md)). Nur Dateien von Figuren nutzen, die dir gehören. Die fertige Datei `app/prebuilt/opentonies_reborn.fap` kommt nach `/ext/apps/NFC/`. Die Firmware-Korrektur braucht es trotzdem.
+Tonie-Dateien gehören nach `nfc/Toniebox Figuren/<Serie>/<Name>.nfc`. Nur Figuren nutzen, die dir gehören.
 
-**Bedienung:**
+**Bedienung:** links = Suche, rechts = Menü, OK = öffnen und abspielen, OK halten = Favorit, Zurück = Stopp. Das **Signal** ganz oben im Menü steht auf `EXACT` und kann so bleiben. Startet die Musik nicht, `NORMAL` probieren und uns Bescheid geben.
 
-- **Liste** (Standard): Ordner und Unterordner wie in der NFC-App. *OK* auf eine Folge zeigt ihr Bild mit ganzem Namen, ein zweites *OK* spielt sie ab. *Zurück* geht eine Ebene hoch.
-- **Suche:** auf der Serienliste *Links* drücken, dann kommt die Tastatur. Einen Teil des Namens tippen (Umlaute als ae/oe/ue). Die Treffer aus allen Ordnern erscheinen als Liste.
-- **Laufschrift:** Ist ein Name in der Liste zu lang, läuft er in der markierten Zeile als Laufschrift durch (Serien, Ordner und Suchtreffer).
-- **Bilder, am einfachsten:** Flipper per USB anstecken, qFlipper schließen und `tools/START_Windows.bat` doppelklicken (Python muss installiert sein). Das spielt App und Bilder drauf.
-- **Bilder, von Hand:** `tools/tonie_bilder.py` lädt die Bilder zu deinen Tonies und spielt sie auf den Flipper (USB-Kabel, qFlipper vorher schließen): `pip install pillow rapidfuzz pyserial`, dann `python tools/tonie_bilder.py`. Mit SD-Karte im Kartenleser: `python tools/tonie_bilder.py --sd E:\`. Die Bilder gehören Boxine und liegen deshalb nicht im Repo. Ausführliche Anleitung: [docs/BILDER-TOOL.md](docs/BILDER-TOOL.md).
-- **Setup:** *Zurück* lange drücken. Unter *Ansicht* kannst du zwischen Liste und Bildern wechseln.
-
-**Anleitung:** siehe „How to use“ oben. Patch auf die Momentum-Quellen anwenden, mit `fbt` bauen und das Update-Paket auf den Flipper spielen.
-
-**Rechtliches:** Hier liegen keine Tonie-Dateien, kein Audio, keine Schlüssel und keine Produktbilder. Nur mit eigenen Figuren nutzen. „Tonie“ und „Toniebox“ sind Marken der Boxine GmbH; dieses Projekt steht in keiner Verbindung zu Boxine.
-
-**Gefunden und gelöst** von Johanna Joy zusammen mit Ada (Claude): Johanna hat jeden Test an der echten Box gemacht und die entscheidenden Details bemerkt, Ada hat die Firmware gelesen, die Messung gebaut und den Fix geschrieben.
+**Noch offen:** Bei manchen Boxen startet die Musik gar nicht. Eine Korrektur dafür ist drin, aber auf so einer Box noch nicht bestätigt. Andere Firmware als Momentum und die Toniebox 1 sind mit 3.0 nicht getestet.

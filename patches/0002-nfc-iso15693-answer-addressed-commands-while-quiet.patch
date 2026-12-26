@@ -1,0 +1,23 @@
+diff --git a/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c b/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c
+index 6f31d1d..8e20a51 100644
+--- a/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c
++++ b/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c
+@@ -860,13 +860,11 @@ Iso15693_3Error
+                 // A request mode can be either addressed or selected, but not both
+                 error = Iso15693_3ErrorUnknown;
+                 break;
+-            } else if(instance->state == Iso15693_3ListenerStateQuiet) {
+-                // If the card is quiet, ignore non-addressed commands
+-                if(session_state->addressed) {
+-                    error = Iso15693_3ErrorIgnore;
+-                    break;
+-                }
+-            } else if(instance->state != Iso15693_3ListenerStateSelected) {
++            } else if(
++                instance->state != Iso15693_3ListenerStateSelected &&
++                instance->state != Iso15693_3ListenerStateQuiet) {
++                // A quiet card must still answer addressed commands (ISO 15693-3). Non-addressed
++                // ones stay answered too: the Toniebox 2 presence loop relies on it.
+                 // If the card is not selected, ignore selected commands
+                 if(session_state->selected) {
+                     error = Iso15693_3ErrorIgnore;

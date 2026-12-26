@@ -9,6 +9,6 @@ App(
     fap_description="Pick a Tonie by picture and play it on the Toniebox. Based on OpenTonies by ElektroGandhi (MIT).",
     fap_author="Johanna Joy & Ada, based on ElektroGandhi",
     fap_weburl="https://github.com/DJJohannaJoy/OpenToniesReborn",
-    fap_version="3.0.1",
+    fap_version="3.0.2",
     sources=["toniekids.c", "engine/otr_engine.c"],
 )

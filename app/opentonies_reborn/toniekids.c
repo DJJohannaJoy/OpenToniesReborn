@@ -760,7 +760,7 @@ static NfcCommand listener_cb(NfcGenericEvent event, void* ctx) {
 static void write_box_log(App* app) {
     storage_simply_mkdir(app->storage, "/ext/apps_data/toniekids");
     FuriString* o = furi_string_alloc_printf(
-        "OpenToniesReborn 3.0.1\nsignal=%s exact=%lu normal=%lu recovered=%lu\n",
+        "OpenToniesReborn 3.0.2\nsignal=%s exact=%lu normal=%lu recovered=%lu\n",
         app->opt_exact ? "exact" : "normal", (unsigned long)otr_stats.exact,
         (unsigned long)otr_stats.normal, (unsigned long)otr_stats.recovered);
     for(int i = 0; i < 256; i++)
@@ -1502,6 +1502,8 @@ static void draw_info(Canvas* c, App* app) {
     canvas_draw_str(c, 0, 120, "Back: menu");
     canvas_set_font(c, FontSecondary);
 }
+// Reihenfolge im Menue (Werte = Nummer der Einstellung): Wichtiges fuer die Box zuerst.
+static const uint8_t SETTING_ORDER[SETTINGS_COUNT] = {11, 9, 12, 8, 0, 1, 2, 3, 4, 5, 6, 7, 10};
 static void draw_settings(Canvas* canvas, App* app) {
     canvas_set_font(canvas, FontPrimary);
     canvas_draw_str_aligned(canvas, 32, 6, AlignCenter, AlignTop, "MENU");
@@ -1515,9 +1517,9 @@ static void draw_settings(Canvas* canvas, App* app) {
         int i = top + r;
         int y = 30 + r * 26;
         if(i == (int)app->settings_idx) canvas_draw_str(canvas, 0, y, ">");
-        canvas_draw_str(canvas, 8, y, SETTING_LABEL[i]);
+        canvas_draw_str(canvas, 8, y, SETTING_LABEL[SETTING_ORDER[i]]);
         char val[24];
-        setting_value(app, i, val, sizeof(val));
+        setting_value(app, SETTING_ORDER[i], val, sizeof(val));
         canvas_draw_str(canvas, 10, y + 12, val);
     }
     canvas_draw_line(canvas, 0, 114, 63, 114);
@@ -1986,7 +1988,7 @@ static void handle_key(App* app, InputKey key) {
             move_idx(&app->settings_idx, SETTINGS_COUNT, +1);
             break;
         case InputKeyOk:
-            switch(app->settings_idx) {
+            switch(SETTING_ORDER[app->settings_idx]) {
             case 0: app->opt_uppercase = !app->opt_uppercase; break;
             case 1: app->opt_hide_images = !app->opt_hide_images; break;
             case 2: app->opt_led_on = !app->opt_led_on; break;
