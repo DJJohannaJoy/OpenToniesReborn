@@ -19,6 +19,7 @@
 #include <profiles/serial_profile.h>
 
 #include "font_small.h"
+#include "engine/otr_engine.h"
 
 #define TONIE_DIR "/ext/nfc/Toniebox Figuren"
 #define ICON_DIR  "/ext/apps_data/toniekids/icons_p" // Hochformat 64x96
@@ -83,11 +84,11 @@ static const char* const SCROLL_NAME[] =
 #define MARQUEE_STEP     26
 #define MARQUEE_PAUSE_PX 20
 #define MARQUEE_GAP      "   "
-#define SETTINGS_COUNT 11
+#define SETTINGS_COUNT 12
 static const char* const SETTING_LABEL[] = {"Schrift",    "Bilder",      "LED",
                                             "LED-Farbe",  "Helligkeit",  "Auto-Timer",
                                             "Puffer",     "Aktion",      "Ansicht",
-                                            "Log",        "Bluetooth"};
+                                            "Log",        "Bluetooth", "Signal"};
 
 // 13x13 Stern (Favoriten-Marker), XBM LSB-first
 static const uint8_t star_bits[] = {
@@ -134,6 +135,7 @@ typedef struct {
     Nfc* nfc;
     NfcDevice* dev;
     NfcListener* listener;
+    OtrEngine* engine; // eigene Emulation mit eingebauten Fixes (3.0)
     bool emulating;
 
     // Einstellungen (versteckte Setup-Seite, langes Zurueck auf der Serien-/Episoden-Ebene)
@@ -148,6 +150,7 @@ typedef struct {
     bool opt_list;          // V.2: Liste wie in der NFC-App (true) oder Bild pro Eintrag
     uint8_t opt_scroll;     // Laufschrift-Tempo: 0=Aus, 1..4 = sehr langsam..schnell
     bool opt_log;           // Diagnose-Log nach log.txt schreiben
+    bool opt_exact;         // genaue Sendezeiten (eigene Signalerzeugung)
     bool opt_ble;           // Fernsteuerung per Bluetooth (Handy-Bibliothek)
     size_t settings_idx;    // markierter Eintrag in der Setup-Seite
 
@@ -518,6 +521,7 @@ static void load_settings(App* app) {
     // Default AUS: die App soll sich ohne Zutun genau wie bisher verhalten. Wer die
     // Handy-Bibliothek will, schaltet Bluetooth einmal im Setup an - das haelt.
     app->opt_ble = false;
+    app->opt_exact = true;
     File* f = storage_file_alloc(app->storage);
     if(storage_file_open(f, SETTINGS_FILE, FSAM_READ, FSOM_OPEN_EXISTING)) {
         char buf[256];
@@ -536,6 +540,7 @@ static void load_settings(App* app) {
         app->opt_scroll = (uint8_t)((unsigned)cfg_int(buf, "scroll=", 0) % SCROLL_COUNT);
         app->opt_log = cfg_int(buf, "log=", 0) != 0;
         app->opt_list = cfg_int(buf, "list=", 1) != 0;
+        app->opt_exact = cfg_int(buf, "exact=", 1) != 0;
         app->opt_ble = cfg_int(buf, "ble=", 0) != 0;
     }
     storage_file_close(f);
@@ -549,11 +554,11 @@ static void save_settings(App* app) {
         int m = snprintf(
             line, sizeof(line),
             "uppercase=%d\nhide_images=%d\nled_on=%d\nled_color=%d\nled_bright=%d\n"
-            "timer_idx=%d\npuffer_idx=%d\ntimer_action=%d\nscroll=%d\nlog=%d\nble=%d\nlist=%d\n",
+            "timer_idx=%d\npuffer_idx=%d\ntimer_action=%d\nscroll=%d\nlog=%d\nble=%d\nlist=%d\nexact=%d\n",
             app->opt_uppercase ? 1 : 0, app->opt_hide_images ? 1 : 0, app->opt_led_on ? 1 : 0,
             app->opt_led_color, app->opt_led_bright, app->opt_timer_idx, app->opt_puffer_idx,
             app->opt_timer_action ? 1 : 0, app->opt_scroll, app->opt_log ? 1 : 0,
-            app->opt_ble ? 1 : 0, app->opt_list ? 1 : 0);
+            app->opt_ble ? 1 : 0, app->opt_list ? 1 : 0, app->opt_exact ? 1 : 0);
         if(m > 0) storage_file_write(f, line, (size_t)m);
     }
     storage_file_close(f);
@@ -750,9 +755,35 @@ static NfcCommand listener_cb(NfcGenericEvent event, void* ctx) {
     UNUSED(ctx);
     return NfcCommandContinue;
 }
+// Kurzes Protokoll der letzten Wiedergabe: was hat die Box gefragt, was wurde beantwortet?
+// Keine UID, keine Namen. Datei: /ext/apps_data/toniekids/box-log.txt
+static void write_box_log(App* app) {
+    storage_simply_mkdir(app->storage, "/ext/apps_data/toniekids");
+    FuriString* o = furi_string_alloc_printf(
+        "OpenToniesReborn 3.0\nsignal=%s exact=%lu normal=%lu recovered=%lu\n",
+        app->opt_exact ? "exact" : "normal", (unsigned long)otr_stats.exact,
+        (unsigned long)otr_stats.normal, (unsigned long)otr_stats.recovered);
+    for(int i = 0; i < 256; i++)
+        if(otr_stats.rx[i])
+            furi_string_cat_printf(
+                o, "cmd %02X asked=%lu answered=%lu\n", i, (unsigned long)otr_stats.rx[i],
+                (unsigned long)otr_stats.tx[i]);
+    File* f = storage_file_alloc(app->storage);
+    if(storage_file_open(
+           f, "/ext/apps_data/toniekids/box-log.txt", FSAM_WRITE, FSOM_CREATE_ALWAYS))
+        storage_file_write(f, furi_string_get_cstr(o), furi_string_size(o));
+    storage_file_close(f);
+    storage_file_free(f);
+    furi_string_free(o);
+}
 // Listener starten (Feld an, LED an) fuer bereits geladenes dev/nfc.
 static void listener_arm(App* app) {
     if(!app->nfc || !app->dev) return;
+    if(otr_engine_supported(app->dev)) {
+        app->engine = otr_engine_start(app->nfc, app->dev, app->opt_exact);
+        led_on(app);
+        return;
+    }
     NfcProtocol proto = nfc_device_get_protocol(app->dev);
     const NfcDeviceData* data = nfc_device_get_data(app->dev, proto);
     app->listener = nfc_listener_alloc(app->nfc, proto, data);
@@ -761,6 +792,11 @@ static void listener_arm(App* app) {
 }
 // Listener stoppen (Feld aus, LED aus) — dev/nfc bleiben fuer Replay geladen.
 static void listener_disarm(App* app) {
+    if(app->engine) {
+        otr_engine_stop(app->engine);
+        app->engine = NULL;
+        write_box_log(app);
+    }
     if(app->listener) {
         nfc_listener_stop(app->listener);
         nfc_listener_free(app->listener);
@@ -1314,6 +1350,7 @@ static void setting_value(App* app, int i, char* out, size_t n) {
         else
             snprintf(out, n, "%s", app->ble_on ? "wartet" : "startet");
         break;
+    case 11: snprintf(out, n, "%s", app->opt_exact ? "GENAU" : "NORMAL"); break;
     default: out[0] = 0; break;
     }
 }
@@ -1934,6 +1971,7 @@ static void handle_key(App* app, InputKey key) {
             // Hauptschleife (Soll-Ist-Abgleich) - es startet den zweiten Kern neu und
             // darf deshalb nicht unter dem Zeichen-Mutex laufen.
             case 10: app->opt_ble = !app->opt_ble; break;
+            case 11: app->opt_exact = !app->opt_exact; break;
             default: break;
             }
             save_settings(app);
