@@ -6,9 +6,9 @@ App(
     stack_size=8 * 1024,
     fap_category="NFC",
     fap_icon="toniekids.png",
-    fap_description="OpenToniesReborn: Tonie-Auswahl mit Bildern, emuliert die Figur fuer die Toniebox. Basiert auf OpenTonies von ElektroGandhi (MIT).",
+    fap_description="Pick a Tonie by picture and play it on the Toniebox. Based on OpenTonies by ElektroGandhi (MIT).",
     fap_author="Johanna Joy & Ada, based on ElektroGandhi",
     fap_weburl="https://github.com/DJJohannaJoy/OpenToniesReborn",
-    fap_version="3.0",
+    fap_version="3.0.1",
     sources=["toniekids.c", "engine/otr_engine.c"],
 )

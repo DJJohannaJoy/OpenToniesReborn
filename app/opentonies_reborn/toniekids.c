@@ -57,14 +57,14 @@ static const uint8_t LED_COLOR_MASK[] = {
     LightRed | LightGreen | LightBlue, // Weiss
 };
 static const char* const LED_COLOR_NAME[] =
-    {"Zyan", "Blau", "Gruen", "Rot", "Magenta", "Gelb", "Weiss"};
+    {"Cyan", "Blue", "Green", "Red", "Magenta", "Yellow", "White"};
 #define LED_COLOR_COUNT 7
 static const uint8_t LED_BRIGHT_VAL[] = {30, 120, 255};
-static const char* const LED_BRIGHT_NAME[] = {"niedrig", "mittel", "hoch"};
+static const char* const LED_BRIGHT_NAME[] = {"low", "medium", "high"};
 #define LED_BRIGHT_COUNT 3
 // Auto-Timer: Index 0 = Aus; sonst Fallback-Minuten (echte Spieldauer hat Vorrang).
 static const uint16_t TIMER_MIN[] = {0, 30, 45, 60, 90};
-static const char* const TIMER_NAME[] = {"Aus", "30 min", "45 min", "60 min", "90 min"};
+static const char* const TIMER_NAME[] = {"Off", "30 min", "45 min", "60 min", "90 min"};
 #define TIMER_COUNT 5
 // Puffer: Spielraum, der auf jede Timer-Zeit aufgeschlagen wird. Spieldauern sind
 // gerundet, und bis die Box zu spielen beginnt, vergeht auch etwas Zeit - ohne Puffer
@@ -77,7 +77,7 @@ static const char* const PUFFER_NAME[] = {"+0 min", "+5 min", "+10 min", "+15 mi
 // Sub-Pixel erlaubt sehr langsame Stufen (~px/s ≈ Wert): 2≈langsam-langsam, 14≈flott.
 static const uint8_t SCROLL_STEP[] = {0, 2, 4, 8, 14};
 static const char* const SCROLL_NAME[] =
-    {"Aus", "sehr langsam", "langsam", "mittel", "schnell"};
+    {"Off", "very slow", "slow", "medium", "fast"};
 #define SCROLL_COUNT 5
 // Laufschrift der markierten Listenzeile: 1/8-Pixel pro Tick (120 ms) -> ca. 25 px/s,
 // am Anfang kurz stehen bleiben, damit man den Anfang lesen kann.
@@ -85,11 +85,9 @@ static const char* const SCROLL_NAME[] =
 #define MARQUEE_PAUSE_PX 20
 #define MARQUEE_GAP      "   "
 #define SETTINGS_COUNT 13
-static const char* const SETTING_LABEL[] = {"Schrift",    "Bilder",      "LED",
-                                            "LED-Farbe",  "Helligkeit",  "Auto-Timer",
-                                            "Puffer",     "Aktion",      "Ansicht",
-                                            "Protokoll",  "Bluetooth",   "Signal",
-                                            "Speicherort"};
+static const char* const SETTING_LABEL[] = {
+    "Text", "Pictures", "LED", "LED color", "Brightness", "Auto timer", "Extra time",
+    "Timer action", "View", "Logs", "Bluetooth", "Signal", "Log folder"};
 
 // 13x13 Stern (Favoriten-Marker), XBM LSB-first
 static const uint8_t star_bits[] = {
@@ -287,9 +285,9 @@ static void log_start(App* app) {
     if(storage_file_open(f, LOG_FILE, FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
         char l[176];
         int m = snprintf(
-            l, sizeof(l), "== OpenToniesReborn Log ==\n[%lu] timer=%s aktion=%s laufschrift=%s led=%d\n",
+            l, sizeof(l), "== OpenToniesReborn Log ==\n[%lu] timer=%s action=%s scroll=%s led=%d\n",
             (unsigned long)furi_get_tick(), TIMER_NAME[app->opt_timer_idx],
-            app->opt_timer_action ? "replay" : "aus", SCROLL_NAME[app->opt_scroll],
+            app->opt_timer_action ? "replay" : "off", SCROLL_NAME[app->opt_scroll],
             app->opt_led_on ? 1 : 0);
         if(m > 0) storage_file_write(f, l, (size_t)m);
     }
@@ -568,7 +566,7 @@ static void save_settings(App* app) {
 }
 // ---------- Automatische Einrichtung ----------
 #define NFC_DIR    "/ext/nfc"
-#define IMPORT_DIR TONIE_DIR "/Meine Tonies"
+#define IMPORT_DIR TONIE_DIR "/My Tonies"
 // Tonie-Datei? Entscheidend ist die UID im Kopf der .nfc-Datei (E0 04 03 = SLIX-L).
 static bool is_tonie_file(App* app, const char* path) {
     bool ok = false;
@@ -737,7 +735,7 @@ static uint16_t lookup_duration(App* app) {
 // Auto-Timer scharf schalten: echte Dauer, sonst Fallback aus der Einstellung. Rueckgabe = min (0 = aus).
 static uint16_t arm_timer(App* app) {
     if(TIMER_MIN[app->opt_timer_idx] == 0) {
-        tk_log(app, "auto-timer AUS -> keine automatische Abschaltung");
+        tk_log(app, "auto timer off");
         return 0;
     }
     uint16_t real = lookup_duration(app);
@@ -745,9 +743,9 @@ static uint16_t arm_timer(App* app) {
     uint16_t mins = (real ? real : TIMER_MIN[app->opt_timer_idx]) + puffer;
     furi_timer_start(app->timer, furi_ms_to_ticks((uint32_t)mins * 60u * 1000u));
     tk_log(
-        app, "timer scharf: %umin (%s, puffer +%u), aktion=%s", (unsigned)mins,
-        real ? "echte dauer" : "fallback", (unsigned)puffer,
-        app->opt_timer_action ? "replay" : "aus");
+        app, "timer set: %umin (%s, buffer +%u), action=%s", (unsigned)mins,
+        real ? "real length" : "fallback", (unsigned)puffer,
+        app->opt_timer_action ? "replay" : "off");
     return mins;
 }
 
@@ -762,7 +760,7 @@ static NfcCommand listener_cb(NfcGenericEvent event, void* ctx) {
 static void write_box_log(App* app) {
     storage_simply_mkdir(app->storage, "/ext/apps_data/toniekids");
     FuriString* o = furi_string_alloc_printf(
-        "OpenToniesReborn 3.0\nsignal=%s exact=%lu normal=%lu recovered=%lu\n",
+        "OpenToniesReborn 3.0.1\nsignal=%s exact=%lu normal=%lu recovered=%lu\n",
         app->opt_exact ? "exact" : "normal", (unsigned long)otr_stats.exact,
         (unsigned long)otr_stats.normal, (unsigned long)otr_stats.recovered);
     for(int i = 0; i < 256; i++)
@@ -923,7 +921,7 @@ static bool ble_send(App* app, const char* s) {
         if(chunk > BLE_TX_CHUNK) chunk = BLE_TX_CHUNK;
         while(!ble_profile_serial_tx(app->ble_profile, (uint8_t*)(s + off), (uint16_t)chunk)) {
             if(furi_get_tick() - start > furi_ms_to_ticks(budget_ms) || !app->ble_connected) {
-                tk_log(app, "BLE: tx haengt, Rest verworfen (%u Byte)", (unsigned)(len - off));
+                tk_log(app, "BLE: tx stuck, rest dropped (%u bytes)", (unsigned)(len - off));
                 return false;
             }
             furi_delay_ms(20);
@@ -1001,8 +999,8 @@ static void ble_send_list(App* app) {
     }
     strlist_clear(&eps);
     if(!abgebrochen) ble_sendf(app, "END %u\n", (unsigned)total);
-    tk_log(app, "BLE: LIST %s (%u Folgen)",
-           abgebrochen ? "abgebrochen" : "gesendet", (unsigned)total);
+    tk_log(app, "BLE: LIST %s (%u episodes)",
+           abgebrochen ? "cancelled" : "sent", (unsigned)total);
 }
 
 // Einen Lieblingseintrag entfernen. Gleiche Reihenfolge-Semantik wie
@@ -1056,7 +1054,7 @@ static void ble_handle_cmd(App* app, const char* cmd) {
         if(changed) save_favorites(app);
         furi_mutex_release(app->mutex);
         ble_sendf(app, "OK FAV%c %s\n", add ? '+' : '-', name);
-        tk_log(app, "BLE: fav%c %s (%s)", add ? '+' : '-', name, changed ? "geaendert" : "unveraendert");
+        tk_log(app, "BLE: fav%c %s (%s)", add ? '+' : '-', name, changed ? "changed" : "unchanged");
     } else if(strcmp(cmd, "LIST") == 0) {
         ble_send_list(app);
     } else if(strcmp(cmd, "STOP") == 0) {
@@ -1177,7 +1175,7 @@ static void ble_start(App* app) {
     bt_keys_storage_set_storage_path(app->bt, BLE_KEYS_FILE);
     app->ble_profile = bt_profile_start(app->bt, ble_profile_serial, NULL);
     if(!app->ble_profile) {
-        tk_log(app, "BLE: Profilstart fehlgeschlagen");
+        tk_log(app, "BLE: profile start failed");
         bt_keys_storage_set_default_path(app->bt);
         furi_record_close(RECORD_BT);
         app->bt = NULL;
@@ -1192,7 +1190,7 @@ static void ble_start(App* app) {
     bt_set_status_changed_callback(app->bt, ble_status_cb, app);
     furi_hal_bt_start_advertising();
     app->ble_on = true;
-    tk_log(app, "BLE: an, wartet auf das Telefon");
+    tk_log(app, "BLE: on, waiting for phone");
 }
 
 static void ble_stop(App* app) {
@@ -1205,7 +1203,7 @@ static void ble_stop(App* app) {
             // Standardprofil zurueck — sonst findet die offizielle App ihn nicht mehr.
             bt_keys_storage_set_default_path(app->bt);
             bt_profile_restore_default(app->bt);
-            tk_log(app, "BLE: aus, Standardprofil wiederhergestellt");
+            tk_log(app, "BLE: off, default profile restored");
         }
         furi_record_close(RECORD_BT);
         app->bt = NULL;
@@ -1332,28 +1330,28 @@ static void draw_ble_badge(Canvas* c, App* app) {
 // Aktuellen Wert eines Setup-Eintrags als Text.
 static void setting_value(App* app, int i, char* out, size_t n) {
     switch(i) {
-    case 0: snprintf(out, n, "%s", app->opt_uppercase ? "GROSS" : "klein"); break;
-    case 1: snprintf(out, n, "%s", app->opt_hide_images ? "AUS" : "AN"); break;
-    case 2: snprintf(out, n, "%s", app->opt_led_on ? "AN" : "AUS"); break;
+    case 0: snprintf(out, n, "%s", app->opt_uppercase ? "UPPER" : "normal"); break;
+    case 1: snprintf(out, n, "%s", app->opt_hide_images ? "OFF" : "ON"); break;
+    case 2: snprintf(out, n, "%s", app->opt_led_on ? "ON" : "OFF"); break;
     case 3: snprintf(out, n, "%s", LED_COLOR_NAME[app->opt_led_color]); break;
     case 4: snprintf(out, n, "%s", LED_BRIGHT_NAME[app->opt_led_bright]); break;
     case 5: snprintf(out, n, "%s", TIMER_NAME[app->opt_timer_idx]); break;
     case 6: snprintf(out, n, "%s", PUFFER_NAME[app->opt_puffer_idx]); break;
-    case 7: snprintf(out, n, "%s", app->opt_timer_action ? "Replay" : "Aus"); break;
-    case 8: snprintf(out, n, "%s", app->opt_list ? "Liste" : "Bilder"); break;
-    case 9: snprintf(out, n, "%s", app->opt_log ? "AN" : "AUS"); break;
+    case 7: snprintf(out, n, "%s", app->opt_timer_action ? "Replay" : "Stop"); break;
+    case 8: snprintf(out, n, "%s", app->opt_list ? "List" : "Pictures"); break;
+    case 9: snprintf(out, n, "%s", app->opt_log ? "ON" : "OFF"); break;
     case 10:
         // Zeigt nicht nur die Einstellung, sondern den tatsaechlichen Funkzustand:
         // "AN" ohne Verbindung sagt sonst nicht, ob das Telefon schon dran ist.
         if(!app->opt_ble)
-            snprintf(out, n, "AUS");
+            snprintf(out, n, "OFF");
         else if(app->ble_connected)
-            snprintf(out, n, "VERBUNDEN");
+            snprintf(out, n, "CONNECTED");
         else
-            snprintf(out, n, "%s", app->ble_on ? "wartet" : "startet");
+            snprintf(out, n, "%s", app->ble_on ? "waiting" : "starting");
         break;
-    case 11: snprintf(out, n, "%s", app->opt_exact ? "GENAU" : "NORMAL"); break;
-    case 12: snprintf(out, n, "OK: zeigen"); break;
+    case 11: snprintf(out, n, "%s", app->opt_exact ? "EXACT" : "NORMAL"); break;
+    case 12: snprintf(out, n, "OK: show"); break;
     default: out[0] = 0; break;
     }
 }
@@ -1488,27 +1486,25 @@ static void draw_list(Canvas* c, App* app, bool eps) {
 static void draw_info(Canvas* c, App* app) {
     canvas_set_font(c, FontSecondary);
     canvas_draw_str_aligned(
-        c, 32, 9, AlignCenter, AlignBottom, app->opt_log ? "Protokoll AN" : "Protokoll AUS");
+        c, 32, 9, AlignCenter, AlignBottom, app->opt_log ? "Logs: ON" : "Logs: OFF");
     canvas_draw_line(c, 0, 12, 63, 12);
     canvas_set_custom_u8g2_font(c, font_small_4x6);
-    canvas_draw_str(c, 0, 22, "Ordner / Folder:");
-    canvas_draw_str(c, 0, 31, "SD-Card/");
-    canvas_draw_str(c, 0, 39, "apps_data/");
-    canvas_draw_str(c, 0, 47, "toniekids/");
-    canvas_draw_line(c, 0, 51, 63, 51);
-    canvas_draw_str(c, 0, 61, "box-log.txt");
-    canvas_draw_str(c, 0, 69, " letzte Musik");
-    canvas_draw_str(c, 0, 77, " last playback");
+    canvas_draw_str(c, 0, 23, "Saved in:");
+    canvas_draw_str(c, 0, 33, "SD card/");
+    canvas_draw_str(c, 0, 41, "apps_data/");
+    canvas_draw_str(c, 0, 49, "toniekids/");
+    canvas_draw_line(c, 0, 55, 63, 55);
+    canvas_draw_str(c, 0, 66, "box-log.txt");
+    canvas_draw_str(c, 0, 74, " last playback");
     canvas_draw_str(c, 0, 88, "log.txt");
-    canvas_draw_str(c, 0, 96, " App-Ablauf");
-    canvas_draw_str(c, 0, 104, " app events");
+    canvas_draw_str(c, 0, 96, " app events");
     canvas_draw_line(c, 0, 108, 63, 108);
-    canvas_draw_str(c, 0, 120, "Zurueck / Back");
+    canvas_draw_str(c, 0, 120, "Back: menu");
     canvas_set_font(c, FontSecondary);
 }
 static void draw_settings(Canvas* canvas, App* app) {
     canvas_set_font(canvas, FontPrimary);
-    canvas_draw_str_aligned(canvas, 32, 6, AlignCenter, AlignTop, "MENUE");
+    canvas_draw_str_aligned(canvas, 32, 6, AlignCenter, AlignTop, "MENU");
     canvas_draw_line(canvas, 0, 18, 63, 18);
     canvas_set_font(canvas, FontSecondary);
     const int visible = 3;
@@ -1525,38 +1521,31 @@ static void draw_settings(Canvas* canvas, App* app) {
         canvas_draw_str(canvas, 10, y + 12, val);
     }
     canvas_draw_line(canvas, 0, 114, 63, 114);
-    canvas_draw_str(canvas, 1, 125, "OK aendert");
+    canvas_draw_str(canvas, 1, 125, "OK: change");
 }
 static void draw_results(Canvas* c, App* app);
 // Nichts da: sagen, was los ist und wohin die Dateien gehoeren (Deutsch + Englisch).
 // Kleine 4x6-Schrift: hoechstens 16 Zeichen pro Zeile.
-static void draw_empty(Canvas* c, const char* de, const char* en, const char* k1, const char* k2) {
+static void draw_empty(Canvas* c, const char* why, const char* key) {
     canvas_set_font(c, FontSecondary);
-    canvas_draw_str_aligned(c, 32, 9, AlignCenter, AlignBottom, "KEINE TONIES");
-    canvas_draw_str_aligned(c, 32, 19, AlignCenter, AlignBottom, "NO TONIES");
-    canvas_draw_line(c, 0, 22, 63, 22);
+    canvas_draw_str_aligned(c, 32, 11, AlignCenter, AlignBottom, "NO TONIES");
+    canvas_draw_line(c, 0, 16, 63, 16);
     canvas_set_custom_u8g2_font(c, font_small_4x6);
-    canvas_draw_str(c, 0, 32, de);
-    canvas_draw_str(c, 0, 40, en);
-    canvas_draw_str(c, 0, 53, "Dateien hierhin:");
-    canvas_draw_str(c, 0, 61, "Put files here:");
-    canvas_draw_line(c, 0, 65, 63, 65);
-    canvas_draw_str(c, 0, 74, "SD-Card/nfc/");
-    canvas_draw_str(c, 0, 82, "Toniebox Figuren");
-    canvas_draw_str(c, 0, 90, "/Serie (series)");
-    canvas_draw_str(c, 0, 98, "/Name.nfc");
-    canvas_draw_line(c, 0, 102, 63, 102);
-    canvas_draw_str(c, 0, 114, k1);
-    canvas_draw_str(c, 0, 122, k2);
+    canvas_draw_str(c, 0, 28, why);
+    canvas_draw_str(c, 0, 44, "Put files here:");
+    canvas_draw_line(c, 0, 50, 63, 50);
+    canvas_draw_str(c, 0, 61, "SD card/nfc/");
+    canvas_draw_str(c, 0, 70, "Toniebox Figuren");
+    canvas_draw_str(c, 0, 79, "/Series name");
+    canvas_draw_str(c, 0, 88, "/Tonie name.nfc");
+    canvas_draw_line(c, 0, 95, 63, 95);
+    canvas_draw_str(c, 0, 108, key);
     canvas_set_font(c, FontSecondary);
 }
-static void draw_notice(Canvas* c, const char* a, const char* b, const char* d, const char* e) {
+static void draw_notice(Canvas* c, const char* a, const char* b) {
     canvas_set_font(c, FontSecondary);
-    canvas_draw_str_aligned(c, 32, 40, AlignCenter, AlignBottom, a);
-    canvas_draw_str_aligned(c, 32, 52, AlignCenter, AlignBottom, b);
-    canvas_draw_line(c, 8, 58, 55, 58);
-    canvas_draw_str_aligned(c, 32, 72, AlignCenter, AlignBottom, d);
-    canvas_draw_str_aligned(c, 32, 84, AlignCenter, AlignBottom, e);
+    canvas_draw_str_aligned(c, 32, 58, AlignCenter, AlignBottom, a);
+    canvas_draw_str_aligned(c, 32, 70, AlignCenter, AlignBottom, b);
 }
 static void draw_callback(Canvas* canvas, void* ctx) {
     App* app = ctx;
@@ -1582,12 +1571,11 @@ static void draw_callback(Canvas* canvas, void* ctx) {
 
     if(app->series.count == 0) {
         if(app->empty_kind == EMPTY_LOADING)
-            draw_notice(canvas, "Suche", "Tonies...", "Searching", "Tonies...");
+            draw_notice(canvas, "Searching", "Tonies...");
         else if(app->empty_kind == EMPTY_NO_SD)
-            draw_notice(canvas, "SD-Karte", "pruefen!", "Check", "SD card!");
+            draw_notice(canvas, "Check", "SD card!");
         else
-            draw_empty(
-                canvas, "Ordner ist da!", "Folder is ready!", "OK: neu suchen", "OK: search again");
+            draw_empty(canvas, "Folder is ready!", "OK: search again");
         furi_mutex_release(app->mutex);
         return;
     }
@@ -1614,11 +1602,11 @@ static void draw_callback(Canvas* canvas, void* ctx) {
         char cnt[16];
         snprintf(cnt, sizeof(cnt), "%u/%u", (unsigned)(app->series_idx + 1), (unsigned)app->series.count);
         if(app->opt_list) {
-            canvas_draw_str(canvas, 1, 127, "<Suche");
-            canvas_draw_str_aligned(canvas, 63, 127, AlignRight, AlignBottom, "Menue>");
+            canvas_draw_str(canvas, 1, 127, "<Search");
+            canvas_draw_str_aligned(canvas, 63, 127, AlignRight, AlignBottom, "Menu>");
         } else {
             canvas_draw_str_aligned(canvas, 63, 127, AlignRight, AlignBottom, cnt);
-            canvas_draw_str(canvas, 1, 127, "<Suche");
+            canvas_draw_str(canvas, 1, 127, "<Search");
         }
     } else if(app->screen == ScreenEpisode) {
         if(app->episodes.count) {
@@ -1652,17 +1640,17 @@ static void draw_callback(Canvas* canvas, void* ctx) {
                 cnt, sizeof(cnt), "%u/%u", (unsigned)(app->episode_idx + 1),
                 (unsigned)app->episodes.count);
             canvas_draw_str_aligned(canvas, 63, 127, AlignRight, AlignBottom, cnt);
-            canvas_draw_str(canvas, 1, 127, folder ? "OK=AUF" : "OK=PLAY");
+            canvas_draw_str(canvas, 1, 127, folder ? "OK=OPEN" : "OK=PLAY");
         } else {
-            draw_empty(canvas, "Serie ist leer!", "Series is empty!", "Taste: Zurueck", "Press: Back");
+            draw_empty(canvas, "Series is empty!", "Back: go back");
         }
     } else { // ScreenPlay
         if(!app->opt_hide_images) draw_image(app, canvas);
         canvas_set_font(canvas, FontPrimary);
-        canvas_draw_str_aligned(canvas, 32, 112, AlignCenter, AlignBottom, app->stopping ? "MOMENT" : "SPIELT!");
+        canvas_draw_str_aligned(canvas, 32, 112, AlignCenter, AlignBottom, app->stopping ? "WAIT" : "PLAYING");
         canvas_set_font(canvas, FontSecondary);
         canvas_draw_str_aligned(canvas, 32, 126, AlignCenter, AlignBottom,
-            app->stopping ? "speichere..." : "Zurueck: Stop");
+            app->stopping ? "saving..." : "Back: stop");
     }
     draw_ble_badge(canvas, app);
     furi_mutex_release(app->mutex);
@@ -1724,7 +1712,7 @@ static bool ask_query(App* app) {
     gui_remove_view_port(app->gui, app->view_port);
     SearchAsk a = {.vd = view_dispatcher_alloc(), .ok = false};
     TextInput* ti = text_input_alloc();
-    text_input_set_header_text(ti, "Tonie suchen");
+    text_input_set_header_text(ti, "Search Tonie");
     text_input_set_minimum_length(ti, 1);
     text_input_set_result_callback(ti, search_done_cb, &a, app->query, sizeof(app->query), true);
     view_dispatcher_set_event_callback_context(a.vd, &a);
@@ -1831,8 +1819,8 @@ static void draw_results(Canvas* c, App* app) {
     canvas_draw_str(c, 1, 8, hb);
     canvas_draw_line(c, 0, 10, 63, 10);
     if(!app->results.count) {
-        canvas_draw_str(c, 2, 30, "Nichts");
-        canvas_draw_str(c, 2, 42, "gefunden");
+        canvas_draw_str(c, 2, 30, "Nothing");
+        canvas_draw_str(c, 2, 42, "found");
     }
     const size_t rows = 10;
     const int rh = 10, y0 = 12;
@@ -1859,7 +1847,7 @@ static void draw_results(Canvas* c, App* app) {
         canvas_set_color(c, ColorBlack);
     }
     canvas_draw_line(c, 0, 114, 63, 114);
-    canvas_draw_str(c, 1, 125, "OK=WAEHLEN");
+    canvas_draw_str(c, 1, 125, "OK=SELECT");
 }
 static void handle_key(App* app, InputKey key) {
     // Alle Pfeilrichtungen navigieren (orientierungs-robust); Halten = schnell.
@@ -2115,20 +2103,20 @@ int32_t toniekids_app(void* p) {
                         app->replay_pending = false; // 5s vorbei -> wieder aufstellen
                         listener_arm(app);
                         arm_timer(app);
-                        tk_log(app, "replay: 5s um -> wieder aufgestellt");
+                        tk_log(app, "replay: 5s over, started again");
                     } else if(app->opt_timer_action) {
-                        tk_log(app, "replay: Timer abgelaufen -> 5s aus");
+                        tk_log(app, "replay: timer over, 5s off");
                         listener_disarm(app); // Replay: kurz weg (Feld aus), 5s Pause
                         app->replay_pending = true;
                         furi_timer_start(app->timer, furi_ms_to_ticks(5000));
                     } else {
-                        tk_log(app, "auto-aus: Timer abgelaufen -> Emulation beenden");
+                        tk_log(app, "auto stop: timer over");
                         emulate_stop(app); // Aus: Emulation beenden (Strom sparen)
                         app->screen = ScreenEpisode;
                         reload_icon(app);
                     }
                 } else {
-                    tk_log(app, "Timer feuerte ausserhalb der Wiedergabe (ignoriert)");
+                    tk_log(app, "timer outside playback (ignored)");
                 }
                 furi_mutex_release(app->mutex);
                 view_port_update(app->view_port);
