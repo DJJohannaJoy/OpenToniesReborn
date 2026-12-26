@@ -117,6 +117,7 @@ typedef struct {
 
     Screen screen;
     StrList series;
+    uint8_t empty_kind; // warum die Serienliste leer ist (EMPTY_*)
     size_t series_idx;
     StrList episodes;
     size_t episode_idx;
@@ -171,6 +172,11 @@ typedef struct {
 
     bool running;
 } App;
+
+// Gruende fuer eine leere Serienliste
+#define EMPTY_LOADING  0 // Suche laeuft noch (Zustand direkt nach dem Start)
+#define EMPTY_NO_FILES 1 // Ordner ist angelegt, aber es gibt noch keine Tonies
+#define EMPTY_NO_SD    2 // Ordner laesst sich nicht anlegen (SD-Karte fehlt/gesperrt)
 
 // ---------- StrList ----------
 static void strlist_init(StrList* l) {
@@ -552,6 +558,74 @@ static void save_settings(App* app) {
     }
     storage_file_close(f);
     storage_file_free(f);
+}
+// ---------- Automatische Einrichtung ----------
+#define NFC_DIR    "/ext/nfc"
+#define IMPORT_DIR TONIE_DIR "/Meine Tonies"
+// Tonie-Datei? Entscheidend ist die UID im Kopf der .nfc-Datei (E0 04 03 = SLIX-L).
+static bool is_tonie_file(App* app, const char* path) {
+    bool ok = false;
+    char* buf = malloc(513);
+    File* f = storage_file_alloc(app->storage);
+    if(storage_file_open(f, path, FSAM_READ, FSOM_OPEN_EXISTING)) {
+        size_t n = storage_file_read(f, buf, 512);
+        buf[n] = 0;
+        ok = strstr(buf, "\nUID: E0 04 03") != NULL;
+    }
+    storage_file_close(f);
+    storage_file_free(f);
+    free(buf);
+    return ok;
+}
+// Alle .nfc-Dateien direkt in src (ohne Unterordner) nach "Meine Tonies" holen.
+// move=true verschiebt, move=false kopiert (Original bleibt). Vorhandenes wird nie ueberschrieben.
+static size_t import_files(App* app, const char* src, bool move) {
+    StrList names;
+    strlist_init(&names);
+    File* dir = storage_file_alloc(app->storage);
+    if(storage_dir_open(dir, src)) {
+        FileInfo fi;
+        char name[256];
+        while(storage_dir_read(dir, &fi, name, sizeof(name))) {
+            if(!(fi.flags & FSF_DIRECTORY) && ends_with_nfc(name)) strlist_append(&names, name);
+        }
+    }
+    storage_dir_close(dir);
+    storage_file_free(dir);
+
+    size_t done = 0;
+    FuriString* from = furi_string_alloc();
+    FuriString* to = furi_string_alloc();
+    for(size_t i = 0; i < names.count; i++) {
+        furi_string_printf(from, "%s/%s", src, names.items[i]);
+        furi_string_printf(to, "%s/%s", IMPORT_DIR, names.items[i]);
+        const char* a = furi_string_get_cstr(from);
+        const char* b = furi_string_get_cstr(to);
+        if(!is_tonie_file(app, a) || storage_file_exists(app->storage, b)) continue;
+        storage_simply_mkdir(app->storage, IMPORT_DIR);
+        FS_Error err = move ? storage_common_rename(app->storage, a, b) :
+                              storage_common_copy(app->storage, a, b);
+        if(err == FSE_OK) done++;
+    }
+    furi_string_free(from);
+    furi_string_free(to);
+    strlist_clear(&names);
+    return done;
+}
+static void build_series_ordered(App* app);
+// Beim Start (und bei OK auf dem leeren Bildschirm): Ordner anlegen, lose Tonies einsortieren,
+// Serienliste bauen. Gibt es noch gar keine, Tonies aus dem Ordner der NFC-App kopieren.
+static void auto_setup(App* app) {
+    storage_simply_mkdir(app->storage, NFC_DIR);
+    storage_simply_mkdir(app->storage, TONIE_DIR);
+    if(!storage_dir_exists(app->storage, TONIE_DIR)) {
+        app->empty_kind = EMPTY_NO_SD;
+        return;
+    }
+    import_files(app, TONIE_DIR, true);
+    build_series_ordered(app);
+    if(!app->series.count && import_files(app, NFC_DIR, false)) build_series_ordered(app);
+    app->empty_kind = EMPTY_NO_FILES;
 }
 // Serienliste bauen: Favoriten zuerst (in Favoriten-Reihenfolge), dann Rest alphabetisch
 static void build_series_ordered(App* app) {
@@ -1390,6 +1464,36 @@ static void draw_settings(Canvas* canvas, App* app) {
     canvas_draw_str(canvas, 1, 125, "OK aendert");
 }
 static void draw_results(Canvas* c, App* app);
+// Nichts da: sagen, was los ist und wohin die Dateien gehoeren (Deutsch + Englisch).
+// Kleine 4x6-Schrift: hoechstens 16 Zeichen pro Zeile.
+static void draw_empty(Canvas* c, const char* de, const char* en, const char* k1, const char* k2) {
+    canvas_set_font(c, FontSecondary);
+    canvas_draw_str_aligned(c, 32, 9, AlignCenter, AlignBottom, "KEINE TONIES");
+    canvas_draw_str_aligned(c, 32, 19, AlignCenter, AlignBottom, "NO TONIES");
+    canvas_draw_line(c, 0, 22, 63, 22);
+    canvas_set_custom_u8g2_font(c, font_small_4x6);
+    canvas_draw_str(c, 0, 32, de);
+    canvas_draw_str(c, 0, 40, en);
+    canvas_draw_str(c, 0, 53, "Dateien hierhin:");
+    canvas_draw_str(c, 0, 61, "Put files here:");
+    canvas_draw_line(c, 0, 65, 63, 65);
+    canvas_draw_str(c, 0, 74, "SD-Card/nfc/");
+    canvas_draw_str(c, 0, 82, "Toniebox Figuren");
+    canvas_draw_str(c, 0, 90, "/Serie (series)");
+    canvas_draw_str(c, 0, 98, "/Name.nfc");
+    canvas_draw_line(c, 0, 102, 63, 102);
+    canvas_draw_str(c, 0, 114, k1);
+    canvas_draw_str(c, 0, 122, k2);
+    canvas_set_font(c, FontSecondary);
+}
+static void draw_notice(Canvas* c, const char* a, const char* b, const char* d, const char* e) {
+    canvas_set_font(c, FontSecondary);
+    canvas_draw_str_aligned(c, 32, 40, AlignCenter, AlignBottom, a);
+    canvas_draw_str_aligned(c, 32, 52, AlignCenter, AlignBottom, b);
+    canvas_draw_line(c, 8, 58, 55, 58);
+    canvas_draw_str_aligned(c, 32, 72, AlignCenter, AlignBottom, d);
+    canvas_draw_str_aligned(c, 32, 84, AlignCenter, AlignBottom, e);
+}
 static void draw_callback(Canvas* canvas, void* ctx) {
     App* app = ctx;
     furi_mutex_acquire(app->mutex, FuriWaitForever);
@@ -1408,9 +1512,13 @@ static void draw_callback(Canvas* canvas, void* ctx) {
     }
 
     if(app->series.count == 0) {
-        canvas_set_font(canvas, FontPrimary);
-        canvas_draw_str_aligned(canvas, 32, 50, AlignCenter, AlignCenter, "KEINE");
-        canvas_draw_str_aligned(canvas, 32, 66, AlignCenter, AlignCenter, "TONIES");
+        if(app->empty_kind == EMPTY_LOADING)
+            draw_notice(canvas, "Suche", "Tonies...", "Searching", "Tonies...");
+        else if(app->empty_kind == EMPTY_NO_SD)
+            draw_notice(canvas, "SD-Karte", "pruefen!", "Check", "SD card!");
+        else
+            draw_empty(
+                canvas, "Ordner ist da!", "Folder is ready!", "OK: neu suchen", "OK: search again");
         furi_mutex_release(app->mutex);
         return;
     }
@@ -1472,8 +1580,7 @@ static void draw_callback(Canvas* canvas, void* ctx) {
             canvas_draw_str_aligned(canvas, 63, 127, AlignRight, AlignBottom, cnt);
             canvas_draw_str(canvas, 1, 127, folder ? "OK=AUF" : "OK=PLAY");
         } else {
-            canvas_set_font(canvas, FontSecondary);
-            canvas_draw_str(canvas, 2, 112, "KEINE GESCHICHTEN");
+            draw_empty(canvas, "Serie ist leer!", "Series is empty!", "Taste: Zurueck", "Press: Back");
         }
     } else { // ScreenPlay
         if(!app->opt_hide_images) draw_image(app, canvas);
@@ -1710,7 +1817,12 @@ static void handle_key(App* app, InputKey key) {
             reload_icon(app);
             break;
         case InputKeyOk: {
-            if(!app->series.count) break; // leere Sammlung: kein items[0]-Deref
+            if(!app->series.count) { // leere Sammlung: neu einrichten und suchen
+                auto_setup(app);
+                app->series_idx = 0;
+                reload_icon(app);
+                break;
+            }
             app->sub[0] = 0;
             app->preview = false;
             app->from_search = false;
@@ -1891,7 +2003,7 @@ int32_t toniekids_app(void* p) {
     App* app = app_alloc();
     load_favorites(app);
     load_settings(app);
-    build_series_ordered(app);
+    auto_setup(app);
     reload_icon(app);
     {
         char line[128];
