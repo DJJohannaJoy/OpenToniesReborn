@@ -48,7 +48,7 @@ Example: `nfc/Toniebox Figuren/Paw Patrol/Chase.nfc`. The app creates `Toniebox 
 
 Start a Tonie, then lay the Flipper flat on the box.
 
-**Menu → Signal** is the first entry. `EXACT` is the default and you normally do not have to change it. If playback does not start, try `NORMAL` and please tell us which one worked.
+**Menu → Signal** is the first entry. Leave it on `EXACT` (default). Some boxes only work with `EXACT`. `NORMAL` is the original firmware timing and only there for comparison.
 
 ## Status and known problems
 
@@ -57,7 +57,7 @@ We would rather tell you what is not proven yet.
 | Topic | Status |
 |---|---|
 | Playback stops after seconds or minutes | **Fixed.** Tested on a Toniebox 2 (`ALY-SX-VXX - 1.6.28`) with unmodified Momentum `mntm-012` |
-| Playback does not start at all on some boxes | **Fix included, not yet confirmed with this app on such a box.** Our own boxes never had this problem. oddo93 confirmed on his Toniebox 2, with his own build, that problems 2 and 3 below both have to be fixed. See [#274](https://github.com/nortakales/flipper-zero-tonies/issues/274). Please test! |
+| Playback does not start at all on some boxes | **Fixed.** Confirmed with app 3.0.2 by hunt4642 (US box, `0.7.52`) and oddo93. **Signal** must be `EXACT` on their boxes, `NORMAL` does not work there. See [#274](https://github.com/nortakales/flipper-zero-tonies/issues/274) |
 | Other firmware (official, Unleashed, RogueMaster) | Not tested. The ready-made file is built for Momentum API 87.1. For others you have to build it yourself |
 | Toniebox 1 | Not tested with 3.0 |
 | Tonies in other subfolders of `nfc/` | Not found automatically. Move them to `nfc/Toniebox Figuren/<Series>/` |
@@ -77,7 +77,7 @@ Three separate problems in how the Flipper firmware answers a Toniebox 2:
 
 1. **Playback stops.** The box sends "be quiet", then "wake up" about every 67 ms. The "wake up" sometimes gets lost, and the emulated tag stays silent forever. The app now wakes up by itself when the box asks again.
 2. **Playback does not start.** Some boxes say "be quiet" first and then ask this tag for its data. A real tag still answers. The firmware checks that condition the wrong way round and stays silent. In one user's logs the box asked almost 500 times without an answer.
-3. **Inexact signal timing.** Rounding errors shift long answers by up to 1.2 µs. The app creates the signal itself, with less than 0.02 µs error in our simulation. On oddo93's Toniebox 2, playback only started once the timing was corrected too (6 of 6 runs, with his own build). That is why `EXACT` is the default. You can switch it off in the menu.
+3. **Inexact signal timing.** Rounding errors shift long answers by up to 1.2 µs. The app creates the signal itself, with less than 0.02 µs error in our simulation. Two testers confirmed that playback starts on their boxes with the corrected timing (`EXACT`) and not with the original one (`NORMAL`).
 
 Technical details and firmware patches: [docs/FIRMWARE-PATCH.md](docs/FIRMWARE-PATCH.md) and [`patches/`](patches).
 
@@ -94,7 +94,7 @@ Copy `app/opentonies_reborn/` to `applications_user/` in the Momentum source and
 - Found, tested and built by **Johanna Joy** together with **Ada** (Claude, Anthropic). Openly vibe-coded.
 - Based on [OpenTonies](https://github.com/ElektroGandhi/OpenToniesFlipperZero) by ElektroGandhi (MIT). Unofficial continuation, not affiliated.
 - `app/opentonies_reborn/engine/` is based on Momentum firmware and uses sources prepared by [kamilio/flipper-zero-tonies-emulator](https://github.com/kamilio/flipper-zero-tonies-emulator), who had the idea of putting the listener into an app (GPL-3.0).
-- Thanks to **hunt4642** for the log files and **oddo93** for pointing at the signal timing and confirming both start problems independently.
+- Thanks to **hunt4642** for the log files and testing, and **oddo93** for pointing at the signal timing and confirming both start problems independently.
 
 The original app code is MIT (see `app/opentonies_reborn/LICENSE`). The engine and the patches are GPL-3.0, so the finished app as a whole is distributed under **GPL-3.0** (see `LICENSE`).
 
@@ -118,6 +118,6 @@ This repository contains no Tonie dumps, no audio and no product pictures. Use i
 
 Tonie-Dateien gehören nach `nfc/Toniebox Figuren/<Serie>/<Name>.nfc`. Nur Figuren nutzen, die dir gehören.
 
-**Bedienung:** links = Suche, rechts = Menü, OK = öffnen und abspielen, OK halten = Favorit, Zurück = Stopp. Das **Signal** ganz oben im Menü steht auf `EXACT` und kann so bleiben. Startet die Musik nicht, `NORMAL` probieren und uns Bescheid geben.
+**Bedienung:** links = Suche, rechts = Menü, OK = öffnen und abspielen, OK halten = Favorit, Zurück = Stopp. Das **Signal** ganz oben im Menü steht auf `EXACT` und kann so bleiben. Manche Boxen laufen nur mit `EXACT`.
 
-**Noch offen:** Bei manchen Boxen startet die Musik gar nicht. Eine Korrektur dafür ist drin, aber mit dieser App auf so einer Box noch nicht bestätigt. Andere Firmware als Momentum und die Toniebox 1 sind mit 3.0 nicht getestet.
+**Noch offen:** Andere Firmware als Momentum und die Toniebox 1 sind mit 3.0 nicht getestet.
