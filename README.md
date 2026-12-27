@@ -79,7 +79,7 @@ Three separate problems in how the Flipper firmware answers a Toniebox 2:
 2. **Playback does not start.** Some boxes say "be quiet" first and then ask this tag for its data. A real tag still answers. The firmware checks that condition the wrong way round and stays silent. In one user's logs the box asked almost 500 times without an answer.
 3. **Inexact signal timing.** Rounding errors shift long answers by up to 1.2 µs. The app creates the signal itself, with less than 0.02 µs error in our simulation. Two testers confirmed that playback starts on their boxes with the corrected timing (`EXACT`) and not with the original one (`NORMAL`).
 
-Technical details and firmware patches: [docs/FIRMWARE-PATCH.md](docs/FIRMWARE-PATCH.md) and [`patches/`](patches).
+Technical details and firmware patches: [docs/FIRMWARE-PATCH.md](docs/FIRMWARE-PATCH.md) and [`patches/`](patches). Notes and four more firmware patches from a box that polls with SELECT: [docs/SELECT-LOOP-BOX.md](docs/SELECT-LOOP-BOX.md).
 
 ## Build it yourself
 
