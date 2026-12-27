@@ -1,0 +1,20 @@
+diff --git a/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c b/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c
+index 8e20a517d..79f7817a0 100644
+--- a/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c
++++ b/lib/nfc/protocols/iso15693_3/iso15693_3_listener_i.c
+@@ -872,6 +872,15 @@ Iso15693_3Error
+                 }
+             }
+         } else {
++            if(instance->state == Iso15693_3ListenerStateSelected) {
++                // Some Tonieboxes poll with SELECT, STAY QUIET and then a burst of
++                // inventories that the tag must not answer. If that STAY QUIET is lost on
++                // the way in, the tag is still Selected and would answer, and the box drops
++                // it and starts detection again. Stay silent while Selected as well; the
++                // box's RESET TO READY ends it.
++                error = Iso15693_3ErrorIgnore;
++                break;
++            }
+             // If the card is quiet, ignore inventory commands
+             if(instance->state == Iso15693_3ListenerStateQuiet) {
+                 if(instance->quiet_custom_seen) {

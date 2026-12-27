@@ -1,0 +1,88 @@
+diff --git a/lib/digital_signal/presets/nfc/iso15693_signal.c b/lib/digital_signal/presets/nfc/iso15693_signal.c
+index c1a506340..b44fe6530 100644
+--- a/lib/digital_signal/presets/nfc/iso15693_signal.c
++++ b/lib/digital_signal/presets/nfc/iso15693_signal.c
+@@ -1,6 +1,7 @@
+ #include "iso15693_signal.h"
+ 
+ #include <digital_signal/digital_sequence.h>
++#include <stm32wbxx.h>
+ 
+ #include <nfc/protocols/iso15693_3/iso15693_3_listener_i.h>
+ 
+@@ -32,6 +33,18 @@
+ #define ISO15693_SIGNAL_FC_256 (256.0e11 / ISO15693_SIGNAL_FC)
+ #define ISO15693_SIGNAL_FC_768 (768.0e11 / ISO15693_SIGNAL_FC)
+ 
++// Reply timing. A real tag starts its reply 320.9 us (t1) after the end of the request,
++// and its SOF begins with 56.6 us of unmodulated time. The sequence built here starts
++// with the first subcarrier pulse, so that pulse is due about 377 us after the EOF.
++// Encoding the reply takes longer the longer the reply is, so instead of transmitting
++// as soon as the sequence is ready, wait for a fixed point after the timestamp the
++// parser took when it saw the EOF. 335 us of waiting plus the transmit start-up lands
++// in the window a Toniebox accepts (335 us is the value that was tested on a box).
++#define ISO15693_SIGNAL_REPLY_DELAY_CYC (335U * 64U) // CPU cycles at 64 MHz
++
++volatile uint32_t iso15693_signal_tx_ref_cyc = 0;
++volatile uint32_t iso15693_signal_tx_ref_valid = 0;
++
+ typedef enum {
+     Iso15693SignalIndexSof,
+     Iso15693SignalIndexEof,
+@@ -285,6 +298,13 @@ void iso15693_signal_tx(
+     FURI_CRITICAL_ENTER();
+     digital_sequence_clear(instance->tx_sequence);
+     iso15693_signal_encode(instance, data_rate, subcarrier, tx_data, tx_data_size);
++    if(iso15693_signal_tx_ref_valid) {
++        iso15693_signal_tx_ref_valid = 0;
++        while((uint32_t)(DWT->CYCCNT - iso15693_signal_tx_ref_cyc) <
++              ISO15693_SIGNAL_REPLY_DELAY_CYC) {
++        }
++    }
++
+     digital_sequence_transmit(instance->tx_sequence);
+ 
+     FURI_CRITICAL_EXIT();
+diff --git a/lib/signal_reader/parsers/iso15693/iso15693_parser.c b/lib/signal_reader/parsers/iso15693/iso15693_parser.c
+index e47c734a2..8374e5107 100644
+--- a/lib/signal_reader/parsers/iso15693/iso15693_parser.c
++++ b/lib/signal_reader/parsers/iso15693/iso15693_parser.c
+@@ -1,4 +1,5 @@
+ #include "iso15693_parser.h"
++#include <stm32wbxx.h>
+ 
+ #include <toolbox/bit_buffer.h>
+ 
+@@ -107,6 +108,12 @@ void iso15693_parser_reset(Iso15693Parser* instance) {
+     instance->frame_parsed = false;
+ }
+ 
++// End-of-request timestamp (CPU cycle counter), taken here in the sampling interrupt
++// so that the reply delay does not depend on how quickly the NFC thread wakes up.
++// Used by iso15693_signal_tx().
++extern volatile uint32_t iso15693_signal_tx_ref_cyc;
++extern volatile uint32_t iso15693_signal_tx_ref_valid;
++
+ static void signal_reader_callback(SignalReaderEvent event, void* context) {
+     furi_assert(context);
+     furi_assert(event.data->data);
+@@ -128,6 +135,10 @@ static void signal_reader_callback(SignalReaderEvent event, void* context) {
+             instance->mode = Iso15693ParserMode1OutOf256;
+             instance->state = Iso15693ParserStateParseFrame;
+         } else if(event.data->data[0] == eof_single) {
++            // A lone EOF (slot marker) is sampled from its pause, so this point is
++            // about 19 us later relative to the end of the EOF than for a full frame.
++            iso15693_signal_tx_ref_cyc = DWT->CYCCNT - (19U * 64U);
++            iso15693_signal_tx_ref_valid = 1;
+             instance->eof_received = true;
+             instance->callback(Iso15693ParserEventDataReceived, instance->context);
+         } else {
+@@ -137,6 +148,8 @@ static void signal_reader_callback(SignalReaderEvent event, void* context) {
+     } else {
+         if(instance->mode == Iso15693ParserMode1OutOf4) {
+             if(event.data->data[0] == eof) {
++                iso15693_signal_tx_ref_cyc = DWT->CYCCNT;
++                iso15693_signal_tx_ref_valid = 1;
+                 instance->eof_received = true;
+                 instance->callback(Iso15693ParserEventDataReceived, instance->context);
+             } else {
